@@ -5,6 +5,7 @@ struct AppsView: View {
     @State private var confirmApp: AppState?
     @State private var confirmAction: String = ""
     @State private var appeared = false
+    @Environment(\.pageActive) private var pageActive
 
     private var apps: [AppState] { client.state?.apps ?? [] }
 
@@ -41,7 +42,12 @@ struct AppsView: View {
             Text(dialogMessage)
         }
         .onAppear {
-            withAnimation(Motion.gentle) { appeared = true }
+            if pageActive { appeared = true }
+        }
+        .onChange(of: pageActive) { active in
+            if active && !appeared {
+                withAnimation(Motion.gentle) { appeared = true }
+            }
         }
     }
 

@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var client: BridgeClient
     @State private var appeared = false
+    @Environment(\.pageActive) private var pageActive
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -25,7 +26,12 @@ struct SettingsView: View {
             .padding(.bottom, 132)
         }
         .onAppear {
-            withAnimation(Motion.gentle) { appeared = true }
+            if pageActive { appeared = true }
+        }
+        .onChange(of: pageActive) { active in
+            if active && !appeared {
+                withAnimation(Motion.gentle) { appeared = true }
+            }
         }
     }
 

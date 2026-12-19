@@ -60,18 +60,55 @@ struct RootView: View {
         }
     }
 
+    /// All five pages stay alive in one ZStack: switching only animates opacity +
+    /// a small horizontal parallax offset, so no view tree is rebuilt, scroll
+    /// positions are kept and back-and-forth switching is instant and smooth.
     private var pageContainer: some View {
         ZStack {
-            switch tab {
-            case .apps: AppsView().transition(pageTransition)
-            case .sources: SourcesView().transition(pageTransition)
-            case .install: InstallView().transition(pageTransition)
-            case .account: AccountView().transition(pageTransition)
-            case .settings: SettingsView().transition(pageTransition)
-            }
+            pageLayer(.apps) { AppsView() }
+            pageLayer(.sources) { SourcesView() }
+            pageLayer(.install) { InstallView() }
+            pageLayer(.account) { AccountView() }
+            pageLayer(.settings) { SettingsView() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(Motion.spring, value: tab)
+        .clipped()
+        .overlay(alignment: .top) { topFade }
+        .overlay(alignment: .bottom) { bottomFade }
+    }
+
+    @ViewBuilder
+    private func pageLayer<Content: View>(_ t: Tab, @ViewBuilder content: () -> Content) -> some View {
+        let sel: Bool = tab == t
+        let delta: CGFloat = pageOffset(for: t)
+        content()
+            .environment(\.pageActive, sel)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(sel ? 1 : 0)
+            .offset(x: delta)
+            .allowsHitTesting(sel)
+            .accessibilityHidden(!sel)
+            .zIndex(sel ? 1 : 0)
+            .animation(Motion.page, value: tab)
+    }
+
+    private func pageOffset(for t: Tab) -> CGFloat {
+        if t == tab { return 0 }
+        let cur: Int = Tab.allCases.firstIndex(of: tab) ?? 0
+        let mine: Int = Tab.allCases.firstIndex(of: t) ?? 0
+        return mine < cur ? -26 : 26
+    }
+
+    private var topFade: some View {
+        LinearGradient(colors: [Palette.bg.opacity(0.85), Palette.bg.opacity(0)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 14)
+            .allowsHitTesting(false)
+    }
+
+    private var bottomFade: some View {
+        LinearGradient(colors: [Palette.bg.opacity(0), Palette.bg.opacity(0.92)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 118)
+            .allowsHitTesting(false)
     }
 
     private var bottomOverlay: some View {
@@ -91,20 +128,12 @@ struct RootView: View {
         .padding(.bottom, 2)
         .animation(Motion.spring, value: client.connected)
         .animation(Motion.snappy, value: bannerDismissed)
-        .animation(Motion.spring, value: tab)
-    }
-
-    private var pageTransition: AnyTransition {
-        .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 14)).combined(with: .scale(scale: 0.985)),
-            removal: .opacity.combined(with: .scale(scale: 1.012))
-        )
     }
 
     private func go(_ target: Tab) {
         guard tab != target else { return }
         Haptics.select()
-        withAnimation(Motion.spring) { tab = target }
+        withAnimation(Motion.page) { tab = target }
     }
 
     private func dismissBanner() {
@@ -124,11 +153,15 @@ struct HeaderBar: View {
                     .foregroundColor(Palette.text)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .contentTransition(.opacity)
+                    .animation(Motion.snappy, value: tab)
                 Text(subtitle)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(Palette.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .contentTransition(.opacity)
+                    .animation(Motion.snappy, value: tab)
             }
             Spacer(minLength: 6)
             DevicePill()
@@ -159,7 +192,7 @@ struct DevicePill: View {
             Circle()
                 .fill(dotColor)
                 .frame(width: 7, height: 7)
-                .shadow(color: dotColor.opacity(0.7), radius: 4, x: 0, y: 0)
+                .shadow(color: dotColor.opacity(0.75), radius: 4, x: 0, y: 0)
             pillText
         }
         .padding(.horizontal, 11)
@@ -167,10 +200,11 @@ struct DevicePill: View {
         .background(
             Capsule()
                 .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
+                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
         )
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.25), radius: 8, x: 0, y: 4)
+        .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.42), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.28), radius: 8, x: 0, y: 4)
+        .animation(Motion.snappy, value: client.connected)
     }
 
     private var dotColor: Color {
@@ -219,19 +253,21 @@ struct GlassTabBar: View {
         return Button {
             if selected != t {
                 Haptics.select()
-                withAnimation(Motion.spring) { selected = t }
+                withAnimation(Motion.page) { selected = t }
             }
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: t.icon)
                     .font(.system(size: 17, weight: .semibold))
+                    .scaleEffect(isSel ? 1.06 : 1)
                     .symbolBounce(isSel)
                 Text(t.title)
                     .font(.system(size: 10, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                    .opacity(isSel ? 1 : 0.82)
             }
-            .foregroundColor(isSel ? Palette.text : Palette.secondary.opacity(0.85))
+            .foregroundColor(isSel ? Palette.text : Palette.secondary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .background(selectedPill(isSel: isSel))
@@ -246,9 +282,11 @@ struct GlassTabBar: View {
             if isSel {
                 Capsule()
                     .fill(.ultraThinMaterial)
-                    .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)))
-                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.62), Color.white.opacity(0.12)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                    .shadow(color: Palette.accent.opacity(0.35), radius: 10, x: 0, y: 4)
+                    .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.34), Color.white.opacity(0.07)], startPoint: .top, endPoint: .bottom)))
+                    .overlay(Capsule().fill(LinearGradient(colors: [Palette.accent.opacity(0.26), Color.clear], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.7), Color.white.opacity(0.14)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                    .shadow(color: Palette.accent.opacity(0.42), radius: 12, x: 0, y: 4)
+                    .shadow(color: Color.black.opacity(0.25), radius: 6, x: 0, y: 3)
                     .matchedGeometryEffect(id: "tabPill", in: ns)
             }
         }
@@ -257,9 +295,11 @@ struct GlassTabBar: View {
     private var barBackground: some View {
         Capsule()
             .fill(.ultraThinMaterial)
-            .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom)))
-            .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.5), radius: 22, x: 0, y: 10)
+            .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.02), Color.black.opacity(0.10)], startPoint: .top, endPoint: .bottom)))
+            .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.08), Color.white.opacity(0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .overlay(Capsule().inset(by: 1.2).strokeBorder(Color.white.opacity(0.06), lineWidth: 0.6))
+            .shadow(color: Color.black.opacity(0.55), radius: 24, x: 0, y: 12)
+            .shadow(color: Palette.accent.opacity(0.14), radius: 18, x: 0, y: 6)
     }
 }
 
@@ -298,7 +338,8 @@ struct ConnectionBanner: View {
                     .background(
                         Capsule()
                             .fill(LinearGradient(colors: [Palette.accent, Palette.accent.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8))
+                            .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.45), Color.clear], startPoint: .top, endPoint: .center)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 0.8))
                     )
             }
             .buttonStyle(PressableStyle(scale: 0.93))
@@ -319,9 +360,9 @@ struct ConnectionBanner: View {
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.amber.opacity(0.35), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.35), radius: 14, x: 0, y: 8)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(LinearGradient(colors: [Palette.amber.opacity(0.55), Palette.amber.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.38), radius: 16, x: 0, y: 8)
         )
     }
 }

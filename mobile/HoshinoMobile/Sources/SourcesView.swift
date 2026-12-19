@@ -4,6 +4,7 @@ struct SourcesView: View {
     @EnvironmentObject var client: BridgeClient
     @State private var urlText = ""
     @State private var appeared = false
+    @Environment(\.pageActive) private var pageActive
 
     private var sources: [SourceState] { client.state?.sources ?? [] }
     private var apps: [SourceAppState] { client.state?.sourceApps ?? [] }
@@ -37,7 +38,12 @@ struct SourcesView: View {
             .padding(.bottom, 132)
         }
         .onAppear {
-            withAnimation(Motion.gentle) { appeared = true }
+            if pageActive { appeared = true }
+        }
+        .onChange(of: pageActive) { active in
+            if active && !appeared {
+                withAnimation(Motion.gentle) { appeared = true }
+            }
         }
     }
 

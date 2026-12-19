@@ -31,11 +31,13 @@ enum Palette {
 
 /// Motion curves shared by every animated element (spring physics like recent iOS glass).
 enum Motion {
-    static let spring = Animation.spring(response: 0.42, dampingFraction: 0.82, blendDuration: 0.2)
-    static let snappy = Animation.spring(response: 0.30, dampingFraction: 0.74, blendDuration: 0.1)
-    static let bouncy = Animation.spring(response: 0.46, dampingFraction: 0.68, blendDuration: 0.2)
-    static let gentle = Animation.spring(response: 0.62, dampingFraction: 0.9)
-    static let drift = Animation.easeInOut(duration: 12).repeatForever(autoreverses: true)
+    /// Tab / page transitions: quick, almost critically damped, no wobble.
+    static let page = Animation.spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.12)
+    static let spring = Animation.spring(response: 0.40, dampingFraction: 0.80, blendDuration: 0.15)
+    static let snappy = Animation.spring(response: 0.26, dampingFraction: 0.78, blendDuration: 0.08)
+    static let bouncy = Animation.spring(response: 0.44, dampingFraction: 0.66, blendDuration: 0.18)
+    static let gentle = Animation.spring(response: 0.60, dampingFraction: 0.90)
+    static let drift = Animation.easeInOut(duration: 14).repeatForever(autoreverses: true)
 }
 
 enum Haptics {
@@ -83,8 +85,25 @@ extension View {
     }
 }
 
+private struct PageActiveKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
+extension EnvironmentValues {
+    /// True when the page hosting this view is the selected tab. Pages stay
+    /// alive in the hierarchy, so they use this to replay their entrance
+    /// animation the first time they become visible.
+    var pageActive: Bool {
+        get { self[PageActiveKey.self] }
+        set { self[PageActiveKey.self] = newValue }
+    }
+}
+
 /// Liquid Glass backdrop: deep gradient + slowly drifting colored light blobs.
 /// Uses GeometryReader so it never grows the layout beyond the screen.
+/// No blend modes or real blurs here — only radial gradients and offsets — so
+/// the slow drift stays cheap on older GPUs (iPhone XS) and leaves headroom
+/// for smooth page transitions.
 struct LiquidBackground: View {
     @State private var drift = false
 
@@ -94,14 +113,13 @@ struct LiquidBackground: View {
             let h: CGFloat = geo.size.height
             let big: CGFloat = max(w, h)
             ZStack {
-                LinearGradient(colors: [Color(hex: "#0C1129"), Color(hex: "#070A18"), Color(hex: "#03040B")], startPoint: .top, endPoint: .bottom)
-                blob(Palette.accent.opacity(0.55), size: big * 0.95, x: drift ? -w * 0.34 : -w * 0.44, y: drift ? -h * 0.38 : -h * 0.30)
-                blob(Palette.accent2.opacity(0.46), size: big * 0.88, x: drift ? w * 0.40 : w * 0.28, y: drift ? -h * 0.22 : -h * 0.32)
-                blob(Palette.mint.opacity(0.26), size: big * 0.82, x: drift ? -w * 0.36 : -w * 0.18, y: drift ? h * 0.42 : h * 0.32)
-                blob(Palette.sky.opacity(0.24), size: big * 0.78, x: drift ? w * 0.36 : w * 0.44, y: drift ? h * 0.32 : h * 0.42)
-                blob(Palette.pink.opacity(0.15), size: big * 0.70, x: drift ? w * 0.08 : -w * 0.08, y: drift ? -h * 0.44 : h * 0.06)
-                LinearGradient(colors: [Color.white.opacity(0.07), Color.clear], startPoint: .top, endPoint: .center)
-                LinearGradient(colors: [Color.clear, Color.black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
+                LinearGradient(colors: [Color(hex: "#0D1230"), Color(hex: "#070A1A"), Color(hex: "#02030A")], startPoint: .top, endPoint: .bottom)
+                blob(Palette.accent.opacity(0.50), size: big * 1.05, x: drift ? -w * 0.30 : -w * 0.42, y: drift ? -h * 0.34 : -h * 0.26)
+                blob(Palette.accent2.opacity(0.42), size: big * 0.96, x: drift ? w * 0.34 : w * 0.24, y: drift ? -h * 0.20 : -h * 0.30)
+                blob(Palette.mint.opacity(0.22), size: big * 0.90, x: drift ? -w * 0.32 : -w * 0.14, y: drift ? h * 0.40 : h * 0.30)
+                blob(Palette.sky.opacity(0.22), size: big * 0.86, x: drift ? w * 0.34 : w * 0.42, y: drift ? h * 0.30 : h * 0.40)
+                RadialGradient(colors: [Color.white.opacity(0.09), Color.clear], center: .top, startRadius: 0, endRadius: h * 0.48)
+                LinearGradient(colors: [Color.clear, Color.black.opacity(0.48)], startPoint: .center, endPoint: .bottom)
             }
             .frame(width: w, height: h)
             .clipped()
@@ -114,10 +132,10 @@ struct LiquidBackground: View {
     }
 
     private func blob(_ color: Color, size: CGFloat, x: CGFloat, y: CGFloat) -> some View {
-        RadialGradient(colors: [color, Color.clear], center: .center, startRadius: 0, endRadius: size * 0.5)
+        Circle()
+            .fill(RadialGradient(colors: [color, color.opacity(0.35), Color.clear], center: .center, startRadius: 0, endRadius: size * 0.5))
             .frame(width: size, height: size)
             .offset(x: x, y: y)
-            .blendMode(.screen)
     }
 }
 
@@ -151,9 +169,12 @@ struct GlassCard<Content: View>: View {
             .fill(.ultraThinMaterial)
             .overlay(shape.fill(fillGradient))
             .overlay(shape.fill(tintFill))
-            .overlay(shape.strokeBorder(borderGradient, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 10)
-            .shadow(color: tintColor.opacity(0.16), radius: 14, x: 0, y: 6)
+            .overlay(shape.fill(specular))
+            .overlay(shape.fill(edgeLight))
+            .overlay(shape.strokeBorder(borderGradient, lineWidth: 1.1))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).inset(by: 1.2).strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6))
+            .shadow(color: Color.black.opacity(0.45), radius: 20, x: 0, y: 12)
+            .shadow(color: tintColor.opacity(0.18), radius: 16, x: 0, y: 6)
     }
 
     private var tintColor: Color {
@@ -161,15 +182,25 @@ struct GlassCard<Content: View>: View {
     }
 
     private var fillGradient: LinearGradient {
-        LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [Color.white.opacity(0.17), Color.white.opacity(0.055), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     private var tintFill: LinearGradient {
-        LinearGradient(colors: [tintColor.opacity(0.22), tintColor.opacity(0.04), Color.clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [tintColor.opacity(0.24), tintColor.opacity(0.05), Color.clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// Bright band across the top edge, like light catching the rim of glass.
+    private var specular: LinearGradient {
+        LinearGradient(colors: [Color.white.opacity(0.24), Color.white.opacity(0.05), Color.clear], startPoint: .topLeading, endPoint: .center)
+    }
+
+    /// Soft radial highlight in the top-leading corner.
+    private var edgeLight: RadialGradient {
+        RadialGradient(colors: [Color.white.opacity(0.11), Color.clear], center: .topLeading, startRadius: 0, endRadius: 240)
     }
 
     private var borderGradient: LinearGradient {
-        LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.08), Color.white.opacity(0.26)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [Color.white.opacity(0.62), Color.white.opacity(0.08), Color.white.opacity(0.28)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 
@@ -226,14 +257,14 @@ struct PillButton: View {
     private var background: some View {
         if filled {
             Capsule()
-                .fill(LinearGradient(colors: [tint, tint.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.45), Color.clear], startPoint: .top, endPoint: .center)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 0.8))
+                .fill(LinearGradient(colors: [tint.opacity(0.98), tint.opacity(0.74)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.52), Color.white.opacity(0.06), Color.clear], startPoint: .top, endPoint: .bottom)))
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.70), Color.white.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 0.9))
         } else {
             Capsule()
                 .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 1))
+                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
         }
     }
 }
@@ -256,8 +287,8 @@ struct Chip: View {
         .foregroundColor(color)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Capsule().fill(bg))
-        .overlay(Capsule().strokeBorder(color.opacity(0.3), lineWidth: 0.8))
+        .background(Capsule().fill(LinearGradient(colors: [bg, bg.opacity(0.65)], startPoint: .top, endPoint: .bottom)))
+        .overlay(Capsule().strokeBorder(LinearGradient(colors: [color.opacity(0.50), color.opacity(0.14)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
     }
 }
 
@@ -284,8 +315,9 @@ struct GlassField: View {
         .font(.system(size: 15))
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(focused ? 0.10 : 0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(focused ? Palette.accent.opacity(0.7) : Color.white.opacity(0.16), lineWidth: focused ? 1.4 : 1))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(focused ? 0.11 : 0.055)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(focused ? Palette.accent.opacity(0.85) : Color.white.opacity(0.16), lineWidth: focused ? 1.5 : 1))
+        .shadow(color: focused ? Palette.accent.opacity(0.35) : Color.clear, radius: 10, x: 0, y: 0)
         .animation(Motion.snappy, value: focused)
     }
 
@@ -442,10 +474,15 @@ struct EmptyStateCard: View {
         GlassCard(padding: 24) {
             VStack(spacing: 10) {
                 ZStack {
-                    Circle().fill(Palette.accent.opacity(0.18)).frame(width: 68, height: 68)
-                    Circle().strokeBorder(Palette.accent.opacity(0.35), lineWidth: 1).frame(width: 68, height: 68)
-                    Image(systemName: icon).font(.system(size: 27, weight: .semibold)).foregroundColor(Palette.accent)
+                    Circle()
+                        .fill(LinearGradient(colors: [Palette.accent.opacity(0.38), Palette.accent2.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 70, height: 70)
+                    Circle()
+                        .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                        .frame(width: 70, height: 70)
+                    Image(systemName: icon).font(.system(size: 27, weight: .semibold)).foregroundColor(Palette.text)
                 }
+                .shadow(color: Palette.accent.opacity(0.35), radius: 14, x: 0, y: 6)
                 Text(title).font(.system(size: 16, weight: .semibold)).foregroundColor(Palette.text)
                 Text(message)
                     .font(.system(size: 12.5))
@@ -477,10 +514,11 @@ struct ToastStack: View {
                 .background(
                     Capsule()
                         .fill(.ultraThinMaterial)
-                        .overlay(Capsule().fill(Color.white.opacity(0.06)))
+                        .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom)))
                 )
-                .overlay(Capsule().strokeBorder(colorFor(t.kind).opacity(0.55), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.35), radius: 14, x: 0, y: 8)
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [colorFor(t.kind).opacity(0.7), colorFor(t.kind).opacity(0.22)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.4), radius: 16, x: 0, y: 8)
+                .shadow(color: colorFor(t.kind).opacity(0.18), radius: 12, x: 0, y: 4)
                 .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.9)), removal: .opacity.combined(with: .scale(scale: 0.92))))
             }
         }
