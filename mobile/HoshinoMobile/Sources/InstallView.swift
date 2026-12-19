@@ -1,31 +1,54 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct InstallView: View {
     @EnvironmentObject var client: BridgeClient
     @State private var pcPath = ""
     @State private var appeared = false
+    @State private var showPicker = false
+    @State private var pickedName = ""
     @Environment(\.pageActive) private var pageActive
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 12) {
-                pcInstallCard
-                    .staggered(appeared, index: 0)
+                if client.localMode {
+                    localInstallCard
+                        .staggered(appeared, index: 0)
+                } else {
+                    pcInstallCard
+                        .staggered(appeared, index: 0)
+                }
                 if client.state?.installing == true {
                     InstallProgressCard()
                 }
                 if let done = client.installDone {
                     doneCard(done)
                 }
-                sideStoreCard
-                    .staggered(appeared, index: 1)
-                liveContainerCard
-                    .staggered(appeared, index: 2)
+                if client.localMode {
+                    localHowItWorksCard
+                        .staggered(appeared, index: 1)
+                } else {
+                    sideStoreCard
+                        .staggered(appeared, index: 1)
+                    liveContainerCard
+                        .staggered(appeared, index: 2)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 132)
+        }
+        .fileImporter(isPresented: $showPicker, allowedContentTypes: pickerTypes, allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                pickedName = url.lastPathComponent
+                Task { await client.installLocalFile(url) }
+            case .failure(let err):
+                client.toast("Không chọn được file: \(err.localizedDescription)", kind: "error")
+            }
         }
         .onAppear {
             if pageActive { appeared = true }
@@ -35,6 +58,11 @@ struct InstallView: View {
                 withAnimation(Motion.gentle) { appeared = true }
             }
         }
+    }
+
+    private var pickerTypes: [UTType] {
+        if let ipa = UTType(filenameExtension: "ipa") { return [ipa, .archive, .data] }
+        return [.data]
     }
 
     private func doneCard(_ done: InstallDoneInfo) -> some View {
@@ -52,6 +80,58 @@ struct InstallView: View {
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
+
+    // MARK: - On-device install (no PC)
+
+    private var localInstallCard: some View {
+        GlassCard(padding: 16, tint: Palette.accent) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Cài IPA ngay trên iPhone", systemImage: "arrow.down.app.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Palette.text)
+                Text("Chọn file .ipa trong Files. Hoshino tự tạo App ID, chứng chỉ, profile rồi ký và cài thẳng lên iPhone — không cần máy tính, không cần quản lý App ID thủ công.")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if client.state?.account?.loggedIn != true {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Palette.amber)
+                        Text("Đăng nhập Apple ID ở tab Tài khoản trước khi cài.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Palette.secondary)
+                    }
+                }
+                if !pickedName.isEmpty {
+                    Text("Đã chọn: " + pickedName)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(Palette.muted)
+                        .lineLimit(1)
+                }
+                PillButton(title: client.state?.installing == true ? "Đang cài…" : "Chọn file .ipa & cài",
+                           icon: "doc.badge.plus",
+                           disabled: client.state?.installing == true,
+                           fullWidth: true,
+                           action: { showPicker = true })
+            }
+        }
+    }
+
+    private var localHowItWorksCard: some View {
+        GlassCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Cách hoạt động", systemImage: "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Palette.text)
+                Text("• Lõi ký (isideload) chạy ngay trong app trên iPhone.\n• Kết nối tới chính iPhone qua tunnel WireGuard nội bộ (10.7.0.1) — cần bật VPN loopback trong Cài đặt.\n• Ứng dụng đã cài sẽ nằm trong tab Ứng dụng để làm mới, tắt/bật lại (giữ bản sao lưu IPA) hoặc gỡ.\n• Apple ID miễn phí: tối đa 3 ứng dụng cùng lúc, hạn 7 ngày — bấm \"Làm mới\" để gia hạn.")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Palette.secondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: - PC install (bridge mode)
 
     private var pcInstallCard: some View {
         GlassCard(padding: 16) {

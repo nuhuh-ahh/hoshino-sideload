@@ -397,6 +397,7 @@ struct AppIcon: View {
 
 func stageLabel(_ phase: String, _ value: Double) -> String {
     switch phase {
+    case "download": return "Đang tải IPA từ nguồn…"
     case "prepare": return "Đang chuẩn bị…"
     case "sign":
         if value < 0.12 { return "Đang lấy chứng chỉ ký…" }

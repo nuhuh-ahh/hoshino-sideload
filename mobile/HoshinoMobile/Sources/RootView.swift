@@ -52,9 +52,9 @@ struct RootView: View {
             MaxCertsSheet(certs: req.certs).environmentObject(client)
         }
         .onAppear {
-            if client.isConfigured {
-                client.connect(announce: false)
-            } else if client.loadConfigFromDocuments() {
+            _ = client.loadConfigFromDocuments()
+            client.localHasPairing = LocalCore.shared.hasPairingFile
+            if client.isConfigured || client.hasLocalPairing {
                 client.connect(announce: false)
             }
         }
@@ -314,7 +314,7 @@ struct ConnectionBanner: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(Palette.amber)
             VStack(alignment: .leading, spacing: 1) {
-                Text(client.connecting ? "Đang kết nối tới máy tính…" : "Chưa kết nối máy tính")
+                Text(bannerTitle)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(Palette.text)
                     .lineLimit(1)
@@ -364,5 +364,13 @@ struct ConnectionBanner: View {
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(LinearGradient(colors: [Palette.amber.opacity(0.55), Palette.amber.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.38), radius: 16, x: 0, y: 8)
         )
+    }
+
+    private var bannerTitle: String {
+        if client.localMode {
+            if client.connecting { return "Đang khởi động bộ xử lý trên iPhone…" }
+            return "Chế độ trên iPhone chưa sẵn sàng"
+        }
+        return client.connecting ? "Đang kết nối tới máy tính…" : "Chưa kết nối máy tính"
     }
 }

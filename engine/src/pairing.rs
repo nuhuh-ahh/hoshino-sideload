@@ -271,11 +271,15 @@ async fn write_to_app(
         )
     })?;
     for (path, bytes) in files {
-        let parent = match path.rsplit_once('/') {
-            Some((p, _)) => format!("/Documents/{p}"),
-            None => "/Documents".to_string(),
-        };
-        let _ = afc.mk_dir(parent).await;
+        if let Some((p, _)) = path.rsplit_once('/') {
+            // AFC mk_dir is not recursive: create each level in order.
+            let mut acc = String::from("/Documents");
+            for part in p.split('/').filter(|s| !s.is_empty()) {
+                acc.push('/');
+                acc.push_str(part);
+                let _ = afc.mk_dir(acc.clone()).await;
+            }
+        }
         let full = format!("/Documents/{path}");
         let mut fh = afc
             .open(full.clone(), AfcFopenMode::Wr)
@@ -551,15 +555,41 @@ pub async fn mobile_provision(engine: &Arc<Engine>, params: Value) -> Result<Val
         "updatedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     })
     .to_string();
-    let files: Vec<(String, Vec<u8>)> = vec![
+    let mut files: Vec<(String, Vec<u8>)> = vec![
         ("PairingFile.plist".to_string(), bytes.clone()),
         ("ALTPairingFile.mobiledevicepairing".to_string(), bytes),
         ("hoshino-bridge.json".to_string(), config.into_bytes()),
     ];
+    // First-run provisioning for the embedded on-device engine: carry over the
+    // storage dir (anisette state + signing cert/key) so the iPhone can sign
+    // without the PC afterwards.
+    let mut carried = 0usize;
+    if let Ok(entries) = std::fs::read_dir(engine.storage_dir()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if let Ok(bytes) = std::fs::read(&path) {
+                files.push((format!("hoshino-core/storage/{name}"), bytes));
+                carried += 1;
+            }
+        }
+    }
     write_to_app(&provider, &bundle_id, &files).await?;
     proto::emit_log(
         "info",
-        &format!("Đã gửi pairing file + cấu hình máy chủ vào Hoshino Mobile ({bundle_id})"),
+        &format!(
+            "Đã gửi pairing file + cấu hình{} vào Hoshino Mobile ({bundle_id})",
+            if carried > 0 {
+                format!(" + {carried} tệp phiên đăng nhập")
+            } else {
+                String::new()
+            }
+        ),
     );
-    Ok(json!({ "bundleId": bundle_id, "ok": true }))
+    Ok(json!({ "bundleId": bundle_id, "ok": true, "storageFiles": carried }))
 }

@@ -34,6 +34,18 @@ final class BridgeClient: ObservableObject {
     @Published var loginError: String?
     @Published var loginBusy = false
 
+    // MARK: - On-device mode (embedded Rust engine, no PC needed)
+    @Published var localMode = false
+    @Published var localOnDevice = false
+    @Published var localVpnRunning = false
+    @Published var localHasPairing = false
+    @Published var localVpnConfig = ""
+    @Published var localDeviceUdid = ""
+    @Published var localStatus = ""
+
+    let local = LocalEngine()
+    private var localLoopTask: Task<Void, Never>?
+
     private var cursor: Int64 = 0
     private var loopTask: Task<Void, Never>?
     private var announceConnect = true
@@ -49,9 +61,19 @@ final class BridgeClient: ObservableObject {
         let d = UserDefaults.standard
         serverUrl = d.string(forKey: "bridgeUrl") ?? ""
         token = d.string(forKey: "bridgeToken") ?? ""
+        localHasPairing = LocalCore.shared.hasPairingFile
     }
 
     var isConfigured: Bool { !serverUrl.isEmpty && !token.isEmpty }
+    var hasLocalPairing: Bool { LocalCore.shared.hasPairingFile }
+    /// Prefer the on-device engine whenever a pairing file is present (default).
+    var preferLocal: Bool {
+        get { UserDefaults.standard.object(forKey: "preferLocal") as? Bool ?? true }
+        set {
+            objectWillChange.send()
+            UserDefaults.standard.set(newValue, forKey: "preferLocal")
+        }
+    }
     var baseUrl: String {
         var u = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         while u.hasSuffix("/") { u.removeLast() }
@@ -79,15 +101,24 @@ final class BridgeClient: ObservableObject {
 
     func pairingFilePresent() -> Bool {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return FileManager.default.fileExists(atPath: docs.appendingPathComponent("PairingFile.plist").path)
+        if FileManager.default.fileExists(atPath: docs.appendingPathComponent("PairingFile.plist").path) { return true }
+        return LocalCore.shared.hasPairingFile
     }
 
     func connect(announce: Bool = true) {
         saveConfig()
-        guard isConfigured else {
-            toast("Nhập địa chỉ máy tính và mã kết nối trước.", kind: "warn")
+        localHasPairing = LocalCore.shared.hasPairingFile
+        if preferLocal && localHasPairing {
+            startLocal(announce: announce)
             return
         }
+        guard isConfigured else {
+            toast(localHasPairing ? "Chưa bật được chế độ trên iPhone." : "Chưa có pairing file. Hãy gửi cấu hình từ máy tính một lần (Cài đặt → Gửi cấu hình về app này), hoặc nhập địa chỉ máy tính và mã kết nối.", kind: "warn")
+            return
+        }
+        localMode = false
+        localLoopTask?.cancel()
+        localLoopTask = nil
         loopTask?.cancel()
         announceConnect = announce
         connected = false
@@ -101,8 +132,173 @@ final class BridgeClient: ObservableObject {
     func disconnect() {
         loopTask?.cancel()
         loopTask = nil
+        localLoopTask?.cancel()
+        localLoopTask = nil
+        localMode = false
         connected = false
         state = nil
+    }
+
+    // MARK: - On-device engine
+
+    private func wireLocalCallbacks() {
+        LocalCore.shared.onEvent = { [weak self] obj in
+            Task { @MainActor in self?.handleLocalEvent(obj) }
+        }
+        local.onChange = { [weak self] in self?.publishLocalState() }
+        local.onProgress = { [weak self] v, phase in
+            self?.installProgress = v
+            self?.installPhase = phase
+        }
+        local.onInstallDone = { [weak self] ok, name, err, refresh, activate in
+            self?.finishInstall(ok: ok, name: name, error: err, refresh: refresh, activate: activate)
+        }
+        local.onToast = { [weak self] text, kind in self?.toast(text, kind: kind) }
+    }
+
+    /// Boots the embedded engine, loads the pairing file and arms the loopback tunnel.
+    func startLocal(announce: Bool = true) {
+        localMode = true
+        loopTask?.cancel()
+        loopTask = nil
+        localLoopTask?.cancel()
+        localLoopTask = nil
+        connecting = true
+        lastError = nil
+        localStatus = "Đang khởi động bộ xử lý trên iPhone…"
+        wireLocalCallbacks()
+        local.load()
+        Task { @MainActor in
+            LocalCore.shared.startIfNeeded()
+            guard LocalCore.shared.hasPairingFile else {
+                self.connecting = false
+                self.localOnDevice = false
+                self.localHasPairing = false
+                self.localStatus = "Chưa có pairing file"
+                self.lastError = "Chưa có PairingFile.plist. Hãy gửi cấu hình từ máy tính một lần."
+                return
+            }
+            let res = await LocalCore.shared.prepareOnDevice(startVpn: true)
+            self.localOnDevice = (res?["active"] as? Bool) ?? false
+            self.localVpnRunning = LocalCore.shared.vpnRunning
+            self.localDeviceUdid = (res?["udid"] as? String) ?? LocalCore.shared.deviceUdid
+            self.localHasPairing = true
+            if let st = try? await LocalCore.shared.call("ondevice_status") {
+                self.localVpnConfig = (st["vpnConfig"] as? String) ?? ""
+            }
+            if let err = res?["vpnError"] as? String, !err.isEmpty {
+                self.localStatus = "VPN loopback lỗi: " + err
+            } else {
+                self.localStatus = self.localOnDevice ? "Đang chạy trên iPhone" : "Chưa bật được chế độ trên iPhone"
+            }
+            self.local.device = DeviceState(udid: self.localDeviceUdid, name: "iPhone", model: "", productType: "", ios: "", battery: -1, trusted: self.localOnDevice, connection: "OnDevice")
+            self.connected = self.localOnDevice
+            self.connecting = false
+            if !self.localOnDevice { self.lastError = (res?["vpnError"] as? String) ?? "Chưa bật được bộ xử lý trên iPhone." }
+            self.publishLocalState()
+            if announce && self.localOnDevice {
+                self.toast("Đang chạy trên iPhone — không cần máy tính.", kind: "success")
+            }
+            Task { @MainActor in
+                await self.local.refreshDeviceInfo(udid: self.localDeviceUdid)
+                self.publishLocalState()
+            }
+            self.startLocalLoops()
+        }
+    }
+
+    /// Re-checks the tunnel / device info when the app returns to the foreground.
+    func refreshLocal() async {
+        guard localMode else { return }
+        let res = await LocalCore.shared.prepareOnDevice(startVpn: true)
+        localOnDevice = (res?["active"] as? Bool) ?? false
+        localVpnRunning = LocalCore.shared.vpnRunning
+        if localDeviceUdid.isEmpty { localDeviceUdid = LocalCore.shared.deviceUdid }
+        connected = localOnDevice
+        publishLocalState()
+        await local.refreshDeviceInfo(udid: localDeviceUdid)
+        publishLocalState()
+    }
+
+    private func startLocalLoops() {
+        localLoopTask?.cancel()
+        localLoopTask = Task { @MainActor [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if Task.isCancelled { break }
+                guard let self = self, self.localMode else { break }
+                ticks += 1
+                if ticks % 4 == 0 {
+                    await self.local.refreshDeviceInfo(udid: self.localDeviceUdid)
+                    self.publishLocalState()
+                }
+                if ticks % 2 == 0 {
+                    await self.local.autoRefreshTick()
+                }
+            }
+        }
+    }
+
+    func publishLocalState() {
+        guard localMode else { return }
+        if let s = local.buildState() { state = s }
+        localOnDevice = LocalCore.shared.onDevice
+        localVpnRunning = LocalCore.shared.vpnRunning
+        localHasPairing = LocalCore.shared.hasPairingFile
+        connected = localOnDevice
+    }
+
+    /// Events emitted by the embedded engine (`two_factor`, `max_certs`, `progress`, `log`).
+    func handleLocalEvent(_ obj: [String: Any]) {
+        guard let event = obj["event"] as? String else { return }
+        switch event {
+        case "two_factor":
+            if let p = obj["params"], JSONSerialization.isValidJSONObject(p),
+               let data = try? JSONSerialization.data(withJSONObject: p),
+               let tp = try? JSONDecoder().decode(TwoFactorParams.self, from: data) {
+                pendingTfa = TfaRequest(params: tp)
+                loginBusy = true
+            }
+        case "max_certs":
+            if let arr = obj["certs"],
+               let data = try? JSONSerialization.data(withJSONObject: arr),
+               let certs = try? JSONDecoder().decode([MaxCert].self, from: data) {
+                pendingMaxCerts = MaxCertsRequest(certs: certs)
+            }
+        case "progress":
+            if let op = obj["op"] as? String, op != "install" { return }
+            if let v = (obj["value"] as? NSNumber)?.doubleValue {
+                local.reportProgress(v, (obj["phase"] as? String) ?? "")
+            }
+        case "log":
+            if let m = obj["message"] as? String, !m.isEmpty { lastLogLine = m }
+        default:
+            break
+        }
+    }
+
+    /// Shared toast/result handling for a finished install / refresh / activate.
+    func finishInstall(ok: Bool, name: String, error: String?, refresh: Bool, activate: Bool) {
+        if ok {
+            let msg: String
+            if activate { msg = name + " đã bật lại" }
+            else if refresh { msg = name + " đã làm mới" }
+            else { msg = name + " đã cài xong" }
+            installDone = InstallDoneInfo(ok: true, message: msg)
+            Haptics.success()
+            if activate { toast("Đã bật lại " + name + " trên iPhone.", kind: "success") }
+            else if refresh { toast("Đã làm mới " + name + ".", kind: "success") }
+            else { toast("Đã cài " + name + " lên iPhone.", kind: "success") }
+        } else {
+            let msg: String = error ?? "Cài đặt thất bại"
+            installDone = InstallDoneInfo(ok: false, message: msg)
+            Haptics.error()
+            if activate { toast("Bật lại thất bại: " + msg, kind: "error") }
+            else if refresh { toast("Làm mới thất bại: " + msg, kind: "error") }
+            else { toast("Cài đặt thất bại: " + msg, kind: "error") }
+        }
+        if localMode { publishLocalState() }
     }
 
     private func runLoop() async {
@@ -160,33 +356,11 @@ final class BridgeClient: ObservableObject {
             }
             return true
         case "install_done":
-            let isActivate: Bool = ev.activate == true
-            let isRefresh: Bool = ev.refresh == true
-            let name: String = ev.name ?? "Ứng dụng"
-            if ev.ok == true {
-                let msg: String
-                if isActivate { msg = name + " đã bật lại" }
-                else if isRefresh { msg = name + " đã làm mới" }
-                else { msg = name + " đã cài xong" }
-                installDone = InstallDoneInfo(ok: true, message: msg)
-                if isActivate {
-                    Haptics.success()
-                    toast("Đã bật lại " + name + " trên iPhone.", kind: "success")
-                } else if isRefresh {
-                    Haptics.success()
-                    toast("Đã làm mới " + name + ".", kind: "success")
-                } else {
-                    Haptics.success()
-                    toast("Đã cài " + name + " lên iPhone.", kind: "success")
-                }
-            } else {
-                let msg: String = ev.error ?? "Cài đặt thất bại"
-                installDone = InstallDoneInfo(ok: false, message: msg)
-                Haptics.error()
-                if isActivate { toast("Bật lại thất bại: " + msg, kind: "error") }
-                else if isRefresh { toast("Làm mới thất bại: " + msg, kind: "error") }
-                else { toast("Cài đặt thất bại: " + msg, kind: "error") }
-            }
+            finishInstall(ok: ev.ok == true,
+                          name: ev.name ?? "Ứng dụng",
+                          error: ev.error,
+                          refresh: ev.refresh == true,
+                          activate: ev.activate == true)
             return true
         case "progress":
             if let v = ev.value {
@@ -240,6 +414,7 @@ final class BridgeClient: ObservableObject {
 
     @discardableResult
     func post(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 30) async -> Bool {
+        if localMode { return await localPost(path, body) }
         do {
             _ = try await request("POST", path, body: body, timeout: timeout)
             return true
@@ -249,11 +424,114 @@ final class BridgeClient: ObservableObject {
         }
     }
 
+    private func localPost(_ path: String, _ body: [String: Any]) async -> Bool {
+        func s(_ k: String) -> String { (body[k] as? String) ?? "" }
+        switch path {
+        case "/api/logout":
+            await local.logout()
+            publishLocalState()
+            return true
+        case "/api/reset_anisette":
+            await local.resetAnisette()
+            publishLocalState()
+            return true
+        case "/api/team":
+            do {
+                try await local.selectTeam(s("teamId"))
+                publishLocalState()
+                return true
+            } catch {
+                toast(friendlyError(error), kind: "error")
+                return false
+            }
+        case "/api/refresh":
+            let ok = local.startRefresh(s("bundleId"))
+            if !ok { toast("Không tìm thấy ứng dụng hoặc đang bận.", kind: "error") }
+            publishLocalState()
+            return ok
+        case "/api/activate":
+            let ok = local.startActivate(s("bundleId"))
+            if !ok { toast("Không tìm thấy ứng dụng hoặc đang bận.", kind: "error") }
+            publishLocalState()
+            return ok
+        case "/api/deactivate":
+            let (ok, err) = await local.deactivate(s("bundleId"))
+            if !ok { toast(err, kind: "error") }
+            publishLocalState()
+            return ok
+        case "/api/refresh_all":
+            let ok = local.startRefreshAll()
+            if !ok { toast("Đang có tác vụ khác.", kind: "warn") }
+            publishLocalState()
+            return ok
+        case "/api/uninstall":
+            let (ok, err) = await local.uninstall(s("bundleId"))
+            if !ok { toast(err, kind: "error") }
+            publishLocalState()
+            return ok
+        case "/api/remove":
+            local.remove(s("bundleId"))
+            publishLocalState()
+            return true
+        case "/api/sources":
+            let (ok, msg) = await local.addSource(s("url"))
+            publishLocalState()
+            toast(msg, kind: ok ? "success" : "error")
+            return ok
+        case "/api/sources/remove":
+            local.removeSource(s("url"))
+            publishLocalState()
+            return true
+        case "/api/sources/refresh":
+            await local.refreshSources()
+            publishLocalState()
+            return true
+        case "/api/sources/install":
+            let ok = local.startSourceInstall(s("sourceUrl"), s("bundleId"))
+            if !ok { toast("Không tìm thấy ứng dụng trong nguồn hoặc đang bận.", kind: "error") }
+            publishLocalState()
+            return ok
+        case "/api/settings":
+            local.applySettings(body)
+            publishLocalState()
+            return true
+        case "/api/quick_install":
+            toast("Chế độ trên iPhone tự ký & cài trực tiếp — không cần SideStore/LiveContainer.", kind: "info")
+            return false
+        case "/api/install":
+            let path = s("path")
+            guard !path.isEmpty else { return false }
+            local.startInstall(path: path)
+            publishLocalState()
+            return true
+        default:
+            return false
+        }
+    }
+
     // MARK: - Actions
 
     func login(email: String, password: String, anisetteUrl: String, teamId: String?) async {
         loginError = nil
         loginBusy = true
+        if localMode {
+            do {
+                try await local.login(email: email, password: password, anisetteUrl: anisetteUrl, teamId: teamId)
+                pendingTfa = nil
+                loginBusy = false
+                loginError = nil
+                toast("Đăng nhập Apple ID thành công.", kind: "success")
+                publishLocalState()
+            } catch {
+                pendingTfa = nil
+                loginBusy = false
+                let msg = friendlyError(error)
+                loginError = msg
+                toast("Đăng nhập thất bại: " + msg, kind: "error")
+                publishLocalState()
+            }
+            return
+        }
         var body: [String: Any] = ["email": email, "password": password, "anisetteUrl": anisetteUrl]
         if let t = teamId, !t.isEmpty { body["teamId"] = t }
         do {
@@ -266,6 +544,21 @@ final class BridgeClient: ObservableObject {
     }
 
     func submit2fa(action: String, code: String? = nil, numberId: UInt32? = nil) async {
+        if localMode {
+            var params: [String: Any] = ["action": action]
+            if let c = code { params["code"] = c }
+            if let n = numberId { params["numberId"] = Int(n) }
+            do {
+                _ = try await LocalCore.shared.call("two_factor_response", params)
+            } catch {
+                toast(friendlyError(error), kind: "error")
+            }
+            if action == "abort" {
+                pendingTfa = nil
+                loginBusy = false
+            }
+            return
+        }
         var body: [String: Any] = ["action": action]
         if let c = code { body["code"] = c }
         if let n = numberId { body["numberId"] = Int(n) }
@@ -278,6 +571,15 @@ final class BridgeClient: ObservableObject {
 
     func respondMaxCerts(_ serials: [String]?) async {
         pendingMaxCerts = nil
+        if localMode {
+            let params: [String: Any] = serials != nil ? ["serials": serials!] : ["serials": NSNull()]
+            do {
+                _ = try await LocalCore.shared.call("max_certs_response", params)
+            } catch {
+                toast(friendlyError(error), kind: "error")
+            }
+            return
+        }
         if let s = serials {
             _ = await post("/api/max_certs", ["serials": s], timeout: 15)
         } else {
@@ -310,6 +612,10 @@ final class BridgeClient: ObservableObject {
 
     /// Exports the PC's signing certificate (.p12 + password) into LiveContainer's Documents.
     func sendCertToLiveContainer() async {
+        if localMode {
+            toast("Chế độ trên iPhone tự ký & cài trực tiếp — không cần LiveContainer.", kind: "info")
+            return
+        }
         do {
             let data = try await request("POST", "/api/send_cert_livecontainer", body: [:], timeout: 120)
             let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -340,6 +646,7 @@ final class BridgeClient: ObservableObject {
     }
 
     func sourceAdd(_ url: String) async -> Bool {
+        if localMode { return await localPost("/api/sources", ["url": url]) }
         do {
             _ = try await request("POST", "/api/sources", body: ["url": url], timeout: 40)
             return true
@@ -366,7 +673,21 @@ final class BridgeClient: ObservableObject {
     }
 
     func installPcPath(_ path: String) async {
+        if localMode {
+            local.startInstall(path: path)
+            publishLocalState()
+            return
+        }
         _ = await post("/api/install", ["path": path], timeout: 15)
+    }
+
+    /// On-device: signs & installs an .ipa the user picked from Files.
+    func installLocalFile(_ url: URL) async {
+        if !localMode {
+            toast("Chọn file IPA trong tab Cài IPA (chế độ trên iPhone).", kind: "info")
+            return
+        }
+        await local.importAndInstall(from: url)
     }
 
     func applySettings(_ body: [String: Any]) async {
@@ -374,6 +695,7 @@ final class BridgeClient: ObservableObject {
     }
 
     func checkAnisette(_ url: String) async -> (ok: Bool, message: String) {
+        if localMode { return await local.checkAnisette(url) }
         do {
             let data = try await request("POST", "/api/check_anisette", body: ["url": url], timeout: 30)
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -391,6 +713,10 @@ final class BridgeClient: ObservableObject {
     }
 
     func placePairing() async -> Bool {
+        if localMode {
+            toast("Chế độ trên iPhone không cần đặt pairing file cho ứng dụng khác.", kind: "info")
+            return false
+        }
         do {
             _ = try await request("POST", "/api/pairing/place", body: [:], timeout: 150)
             return true
@@ -400,7 +726,13 @@ final class BridgeClient: ObservableObject {
         }
     }
 
+    /// First-run only: asks the Windows app (over Wi-Fi) to push pairing file + engine
+    /// storage into this app's Documents so the on-device engine never needs the PC again.
     func provisionMobile() async -> Bool {
+        guard isConfigured else {
+            toast("Chưa kết nối máy tính. Nhập địa chỉ + mã kết nối ở thẻ Kết nối máy tính rồi thử lại.", kind: "warn")
+            return false
+        }
         do {
             _ = try await request("POST", "/api/provision_mobile", body: [:], timeout: 120)
             return true

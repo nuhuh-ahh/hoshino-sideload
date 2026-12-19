@@ -16,7 +16,9 @@ struct AppsView: View {
                 if apps.isEmpty {
                     EmptyStateCard(icon: "square.stack.3d.up.fill",
                                    title: "Thư viện trống",
-                                   message: "Vào tab Nguồn để tải ứng dụng từ nguồn AltStore/SideStore, hoặc cài IPA từ máy tính trong tab Cài IPA.")
+                                   message: client.localMode
+                                     ? "Vào tab Cài IPA để chọn file .ipa trên iPhone, hoặc thêm nguồn AltStore/SideStore ở tab Nguồn."
+                                     : "Vào tab Nguồn để tải ứng dụng từ nguồn AltStore/SideStore, hoặc cài IPA từ máy tính trong tab Cài IPA.")
                         .staggered(appeared, index: 0)
                 } else {
                     ForEach(Array(apps.enumerated()), id: \.offset) { pair in

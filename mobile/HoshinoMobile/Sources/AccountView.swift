@@ -52,7 +52,9 @@ struct AccountView: View {
             }
             Button("Huỷ", role: .cancel) { }
         } message: {
-            Text("Phiên đăng nhập bị xoá khỏi máy tính. Chứng chỉ và App ID trên tài khoản Apple vẫn giữ nguyên.")
+            Text(client.localMode
+                 ? "Phiên đăng nhập bị xoá khỏi iPhone này. Chứng chỉ và App ID trên tài khoản Apple vẫn giữ nguyên."
+                 : "Phiên đăng nhập bị xoá khỏi máy tính. Chứng chỉ và App ID trên tài khoản Apple vẫn giữ nguyên.")
         }
         .confirmationDialog("Đặt lại trạng thái Anisette?", isPresented: $showResetConfirm, titleVisibility: .visible) {
             Button("Đặt lại", role: .destructive) {
@@ -72,7 +74,9 @@ struct AccountView: View {
                 Label("Đăng nhập Apple ID", systemImage: "person.crop.circle.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(Palette.text)
-                Text("Dùng Apple ID cá nhân (miễn phí cũng được). Mật khẩu chỉ gửi tới máy tính để đăng nhập với Apple, không được lưu lại.")
+                Text(client.localMode
+                     ? "Dùng Apple ID cá nhân (miễn phí cũng được). Mật khẩu chỉ dùng để đăng nhập với Apple ngay trên iPhone này, không được lưu lại."
+                     : "Dùng Apple ID cá nhân (miễn phí cũng được). Mật khẩu chỉ gửi tới máy tính để đăng nhập với Apple, không được lưu lại.")
                     .font(.system(size: 12.5))
                     .foregroundColor(Palette.secondary)
                 GlassField(placeholder: "Email Apple ID", text: $email, keyboard: .emailAddress)
