@@ -10,6 +10,11 @@ và **làm mới (refresh)** ứng dụng chỉ bằng một cú bấm.
 - **Hoshino Mobile:** app iPhone (SwiftUI, giao diện Liquid Glass) trong `mobile/` — điều khiển Hoshino Sideload trên máy tính qua Wi-Fi (HTTP bridge cổng 8765); IPA build bằng GitHub Actions (`.github/workflows/build-ios.yml`), sau đó ký & cài bằng chính app này.
 - **Bản 1.1:** thêm Nguồn ứng dụng (AltStore/SideStore JSON), tự đặt pairing file (lockdown + RPPairing cho iOS 17.4+) vào SideStore / LiveContainer / StikDebug / Hoshino Mobile, chọn nhiều team, chạy nền + tự khởi động cùng Windows, HTTP bridge cho Hoshino Mobile.
 
+## Tải về (bản build sẵn)
+
+- **Hoshino Mobile IPA** (unsigned, arm64, iOS 16+): [Release `mobile-v1.0.0`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.0.0/HoshinoMobile.ipa) — đồng thời có sẵn ở `dist/mobile/HoshinoMobile.ipa` trong repo local.
+- **Hoshino Sideload cho Windows** (v1.1): [Release `v1.1`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.1) — tải `HoshinoSideload.exe` + `hoshino-engine.exe`, đặt cùng thư mục rồi chạy.
+
 ## Ảnh chụp
 
 | | |
@@ -69,8 +74,8 @@ Vì máy Windows không biên dịch được Swift/iOS, IPA được build trê
 
 1. Push thư mục `HoshinoSideload/` lên GitHub (đây là root repo).
 2. Vào tab **Actions** → workflow **"Build Hoshino Mobile (unsigned IPA)"** → **Run workflow** (hoặc push tag `mobile-v1.0.0` / sửa file trong `mobile/`).
-3. Workflow cài XcodeGen, sinh `HoshinoMobile.xcodeproj` từ `mobile/project.yml`, chạy `xcodebuild -sdk iphoneos CODE_SIGNING_ALLOWED=NO`, đóng gói `Payload/HoshinoMobile.app` thành **`HoshinoMobile-unsigned.ipa`** và upload làm artifact (kèm release nếu là tag `mobile-v*`).
-4. Tải IPA về, đặt vào `dist/mobile/HoshinoMobile.ipa` (hoặc `mobile/HoshinoMobile.ipa`).
+3. Workflow cài XcodeGen, sinh `HoshinoMobile.xcodeproj` từ `mobile/project.yml`, chạy `xcodebuild -sdk iphoneos CODE_SIGNING_ALLOWED=NO`, đóng gói `Payload/HoshinoMobile.app` thành **`HoshinoMobile.ipa`** và upload làm artifact `HoshinoMobile-unsigned-ipa` (kèm release nếu là tag `mobile-v*`).
+4. Tải IPA về (artifact trong tab Actions, hoặc file đính kèm ở release `mobile-v1.0.0`), đặt vào `dist/mobile/HoshinoMobile.ipa` (hoặc `mobile/HoshinoMobile.ipa`).
 5. Trong Hoshino Sideload: **Pairing file → Cài Hoshino Mobile** → app ký IPA bằng Apple ID của bạn rồi cài qua USB (như mọi IPA khác).
 6. Trên máy tính: **Pairing file → Gửi pairing + cấu hình cho Hoshino Mobile** (gửi `PairingFile.plist`, `ALTPairingFile.mobiledevicepairing` và `hoshino-bridge.json` vào Documents của app). Mở app trên iPhone → app tự đọc cấu hình và kết nối máy tính qua Wi-Fi (hoặc nhập tay `http://<IP>:8765` + mã 8 ký tự trong Cài đặt).
 
