@@ -3,57 +3,29 @@ import SwiftUI
 struct SourcesView: View {
     @EnvironmentObject var client: BridgeClient
     @State private var urlText = ""
+    @State private var appeared = false
+
+    private var sources: [SourceState] { client.state?.sources ?? [] }
+    private var apps: [SourceAppState] { client.state?.sourceApps ?? [] }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 12) {
-                GlassCard(padding: 12, radius: 22) {
-                    HStack(spacing: 8) {
-                        GlassField(placeholder: "https://apps.sidestore.io/", text: $urlText, keyboard: .URL)
-                        PillButton(title: "Thêm", icon: "plus", action: addSource)
-                    }
-                }
-                let sources = client.state?.sources ?? []
+                addCard
                 if !sources.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(sources) { s in
-                                HStack(spacing: 6) {
-                                    Text(s.name ?? s.url)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(Palette.text)
-                                        .lineLimit(1)
-                                    Text(s.error != nil ? "Lỗi" : "\(s.appCount ?? 0) app")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(s.error != nil ? Palette.red : Palette.muted)
-                                    Button {
-                                        Task { await client.sourceRemove(s.url) }
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.system(size: 13))
-                                            .foregroundColor(Palette.muted)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(.ultraThinMaterial))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
-                            }
-                            PillButton(title: "Tải lại", icon: "arrow.clockwise", filled: false, action: {
-                                Task { await client.sourceRefresh() }
-                            })
-                        }
-                        .padding(.horizontal, 2)
-                        .padding(.vertical, 2)
-                    }
+                    chipsRow
                 }
-                let apps = client.state?.sourceApps ?? []
                 if apps.isEmpty {
-                    emptyCard
+                    EmptyStateCard(icon: "globe",
+                                   title: "Chưa có ứng dụng từ nguồn",
+                                   message: "Thêm URL JSON của nguồn AltStore/SideStore ở trên — ví dụ https://apps.sidestore.io/")
+                        .staggered(appeared, index: 0)
                 } else {
-                    ForEach(apps) { app in
-                        SourceAppRow(app: app, onInstall: { Task { await client.sourceInstall(app) } })
+                    ForEach(Array(apps.enumerated()), id: \.offset) { pair in
+                        SourceAppRow(app: pair.element, onInstall: {
+                            Task { await client.sourceInstall(pair.element) }
+                        })
+                        .staggered(appeared, index: pair.offset)
                     }
                 }
                 if client.state?.installing == true {
@@ -62,25 +34,66 @@ struct SourcesView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-            .padding(.bottom, 120)
+            .padding(.bottom, 132)
+        }
+        .onAppear {
+            withAnimation(Motion.gentle) { appeared = true }
         }
     }
 
-    private var emptyCard: some View {
-        GlassCard(padding: 24) {
-            VStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(Palette.accent.opacity(0.18)).frame(width: 68, height: 68)
-                    Image(systemName: "globe").font(.system(size: 28)).foregroundColor(Palette.accent)
-                }
-                Text("Chưa có ứng dụng từ nguồn").font(.system(size: 16, weight: .semibold)).foregroundColor(Palette.text)
-                Text("Thêm URL JSON của nguồn AltStore/SideStore ở trên — ví dụ https://apps.sidestore.io/")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Palette.secondary)
-                    .multilineTextAlignment(.center)
+    private var addCard: some View {
+        GlassCard(padding: 12, radius: 24) {
+            HStack(spacing: 8) {
+                GlassField(placeholder: "https://apps.sidestore.io/", text: $urlText, keyboard: .URL)
+                PillButton(title: "Thêm", icon: "plus", action: addSource)
             }
-            .frame(maxWidth: .infinity)
         }
+    }
+
+    private var chipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(sources) { s in
+                    sourceChip(s)
+                }
+                PillButton(title: "Tải lại", icon: "arrow.clockwise", filled: false, compact: true, action: {
+                    Task { await client.sourceRefresh() }
+                })
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func sourceChip(_ s: SourceState) -> some View {
+        let failed: Bool = s.error != nil
+        let countText: String = failed ? "Lỗi" : "\(s.appCount ?? 0) app"
+        return HStack(spacing: 6) {
+            Image(systemName: failed ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(failed ? Palette.red : Palette.mint)
+            Text(s.name ?? s.url)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Palette.text)
+                .lineLimit(1)
+            Text(countText)
+                .font(.system(size: 11))
+                .foregroundColor(failed ? Palette.red : Palette.muted)
+            Button {
+                Haptics.tap()
+                Task { await client.sourceRemove(s.url) }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(Palette.muted)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .overlay(Capsule().fill(Color.white.opacity(0.05)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
     }
 
     private func addSource() {
@@ -89,6 +102,7 @@ struct SourcesView: View {
         Task {
             if await client.sourceAdd(url) {
                 urlText = ""
+                Haptics.success()
                 client.toast("Đã thêm nguồn.", kind: "success")
             }
         }
@@ -119,7 +133,7 @@ struct SourceAppRow: View {
                     }
                 }
                 Spacer(minLength: 4)
-                PillButton(title: "Cài", icon: "arrow.down.circle.fill", action: onInstall)
+                PillButton(title: "Cài", icon: "arrow.down.circle.fill", compact: true, action: onInstall)
             }
         }
     }
@@ -144,7 +158,7 @@ struct SourceAppRow: View {
             }
             .frame(width: 50, height: 50)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
         } else {
             fallbackIcon
         }

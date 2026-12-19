@@ -1,5 +1,5 @@
-Hoshino Sideload self-test — 2026-12-19 10:06:40
-engine : C:\Users\Aikiyo Fuuka\WorkBuddy AI\2026-12-18-15-11-47\HoshinoSideload\dist\hoshino-engine.exe
+Hoshino Sideload self-test — 2026-12-19 10:50:41
+engine : dist/hoshino-engine.exe
 mock   : True
 dataDir: C:\Users\Aikiyo Fuuka\AppData\Local\Temp\HoshinoSideload-selftest
 ------------------------------------------------------------------------
@@ -25,7 +25,7 @@ PASS  install success banner  — Cài đặt thành công!
 PASS  installed expiry ~7 days ahead
 PASS  library row visible
 PASS  device status marks installed  — Đang có trên máy
-PASS  refresh extends expiry  — 03:06:17 -> 03:06:21
+PASS  refresh extends expiry  — 03:50:09 -> 03:50:12
 PASS  max certs dialog appears
 PASS  max certs list populated  — 3
 PASS  install continues after revoking certs  — library=2
@@ -42,7 +42,7 @@ PASS  device battery shown  — 82%
 PASS  logout confirm shows
 PASS  logout completes
 PASS  bridge: running with token + url  — http://192.168.1.15:8765
-PASS  bridge: /api/ping ok without token  — {"app":"HoshinoSideload","version":"1.1.0","mock":true,"time":"10:06:30"}
+PASS  bridge: /api/ping ok without token  — {"app":"HoshinoSideload","version":"1.1.0","mock":true,"time":"10:50:21"}
 PASS  bridge: /api/state rejects missing token  — 401
 PASS  bridge: /api/state rejects wrong token  — 401
 PASS  bridge: /api/state returns device + settings  — status=200
@@ -69,11 +69,17 @@ PASS  pairing: generate
 PASS  pairing: provision Hoshino Mobile
 PASS  pairing: auto-place toggle persists
 PASS  mobile: install HoshinoMobile.ipa  — library=6
-PASS  bridge: /api/refresh extends expiry  — 03:06:25 -> 03:06:39
+PASS  bridge: /api/refresh extends expiry  — 03:50:16 -> 03:50:30
 PASS  bridge: /api/settings applies  — False ani.iloader.app
 PASS  bridge: /api/check_anisette ok  — {"clientInfo":"<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>","latencyMs":160,"ok":true,"status":200,"url":"ani3.stikstore.app","userAgent":"akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"}
 PASS  bridge: /api/pairing/place ok  — {"hasRppairing":true,"iosVersion":"26.2","placed":[{"bundleId":"com.SideStore.SideStore.ABCDE12345","name":"SideStore","
 PASS  bridge: /api/pairing status ok  — status=200
+PASS  deactivate: uninstalls + keeps IPA backup  — ok=True err= backup=True
+PASS  deactivate: backup file stored in data dir/backups  — C:\Users\Aikiyo Fuuka\AppData\Local\Temp\HoshinoSideload-selftest\backups\com.example.second-app-1-0-0.ABCDE12345.ipa
+PASS  bridge: state reports deactivated + hasBackup
+PASS  bridge: /api/activate reinstalls from backup  — status=200 deactivated=False
+PASS  bridge: /api/deactivate ok  — status=200
+PASS  refresh all skips deactivated apps  — status=200
 PASS  bridge: /api/uninstall ok  — 200
 PASS  bridge: /api/logout logs out
 PASS  bridge: state reflects logout
@@ -83,4 +89,4 @@ PASS  no WPF binding errors
 PASS  no dispatcher exceptions  — count=0
 PASS  no crash log entries
 ------------------------------------------------------------------------
-RESULT: ALL PASS (79 checks)
+RESULT: ALL PASS (85 checks)

@@ -370,6 +370,8 @@ public partial class MainWindow
             ["installedAt"] = a.InstalledAt?.ToUniversalTime().ToString("o"),
             ["expiresAt"] = a.ExpiresAt?.ToUniversalTime().ToString("o"),
             ["isInstalledOnDevice"] = a.IsInstalledOnDevice,
+            ["deactivated"] = a.Deactivated,
+            ["hasBackup"] = HasBackup(a),
             ["isBusy"] = a.IsBusy,
             ["progress"] = a.Progress,
             ["busyText"] = a.BusyText,
@@ -606,10 +608,38 @@ public partial class MainWindow
                     if (_installing) return false;
                     var app = Library.FirstOrDefault(a => a.BundleId == bundleId);
                     if (app == null) return false;
-                    _ = RefreshSingleAsync(app);
+                    if (app.Deactivated) _ = ActivateAppAsync(app);
+                    else _ = RefreshSingleAsync(app);
                     return true;
                 });
                 return started ? (200, "{\"started\":true}", json) : (409, BridgeJson(new Dictionary<string, object?> { ["error"] = "Không tìm thấy ứng dụng hoặc đang bận." }), json);
+            }
+
+            case "/api/deactivate" when method == "POST":
+            {
+                var bundleId = BStr("bundleId");
+                var t = await Dispatcher.InvokeAsync(() =>
+                {
+                    var app = Library.FirstOrDefault(a => a.BundleId == bundleId);
+                    return app == null ? Task.FromResult((false, "Không tìm thấy ứng dụng trong thư viện.")) : DeactivateCoreAsync(app);
+                });
+                var (ok, error) = await t;
+                return ok ? (200, "{\"ok\":true}", json) : (400, BridgeJson(new Dictionary<string, object?> { ["error"] = error }), json);
+            }
+
+            case "/api/activate" when method == "POST":
+            {
+                var bundleId = BStr("bundleId");
+                var (started, error) = await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_installing) return (false, "Đang có tác vụ cài đặt khác chạy.");
+                    var app = Library.FirstOrDefault(a => a.BundleId == bundleId);
+                    if (app == null) return (false, "Không tìm thấy ứng dụng trong thư viện.");
+                    if (InstallSourceFor(app) == null) return (false, "Không tìm thấy bản sao lưu IPA của ứng dụng.");
+                    _ = ActivateAppAsync(app);
+                    return (true, "");
+                });
+                return started ? (200, "{\"started\":true}", json) : (409, BridgeJson(new Dictionary<string, object?> { ["error"] = error }), json);
             }
 
             case "/api/refresh_all" when method == "POST":
@@ -638,6 +668,7 @@ public partial class MainWindow
                 {
                     var app = Library.FirstOrDefault(a => a.BundleId == bundleId);
                     if (app == null) return false;
+                    DeleteBackup(app);
                     Library.Remove(app);
                     Store.SaveLibrary(Library);
                     UpdateLibraryDerived();

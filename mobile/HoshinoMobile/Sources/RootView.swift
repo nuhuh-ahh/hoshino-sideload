@@ -29,6 +29,7 @@ enum Tab: String, CaseIterable, Identifiable {
 struct RootView: View {
     @EnvironmentObject var client: BridgeClient
     @State private var tab: Tab = .apps
+    @State private var bannerDismissed = false
     @Namespace private var tabNs
 
     var body: some View {
@@ -36,35 +37,13 @@ struct RootView: View {
             LiquidBackground()
             VStack(spacing: 0) {
                 HeaderBar(tab: tab)
-                ZStack {
-                    switch tab {
-                    case .apps: AppsView().transition(pageTransition)
-                    case .sources: SourcesView().transition(pageTransition)
-                    case .install: InstallView().transition(pageTransition)
-                    case .account: AccountView().transition(pageTransition)
-                    case .settings: SettingsView().transition(pageTransition)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(.spring(response: 0.42, dampingFraction: 0.82), value: tab)
+                pageContainer
             }
-            VStack {
-                Spacer()
-                if !client.connected && tab != .settings {
-                    ConnectionBanner().padding(.horizontal, 16).padding(.bottom, 88)
-                }
-            }
-            VStack {
-                Spacer()
-                ToastStack().padding(.bottom, 96).padding(.horizontal, 20)
-            }
-            VStack {
-                Spacer()
-                GlassTabBar(selected: $tab, ns: tabNs)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 4)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            bottomOverlay
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .preferredColorScheme(.dark)
         .sheet(item: $client.pendingTfa) { req in
             TwoFactorSheet(params: req.params).environmentObject(client)
@@ -74,15 +53,63 @@ struct RootView: View {
         }
         .onAppear {
             if client.isConfigured {
-                client.connect()
+                client.connect(announce: false)
             } else if client.loadConfigFromDocuments() {
-                client.connect()
+                client.connect(announce: false)
             }
         }
     }
 
+    private var pageContainer: some View {
+        ZStack {
+            switch tab {
+            case .apps: AppsView().transition(pageTransition)
+            case .sources: SourcesView().transition(pageTransition)
+            case .install: InstallView().transition(pageTransition)
+            case .account: AccountView().transition(pageTransition)
+            case .settings: SettingsView().transition(pageTransition)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(Motion.spring, value: tab)
+    }
+
+    private var bottomOverlay: some View {
+        VStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if !client.connected && tab != .settings && !bannerDismissed {
+                ConnectionBanner(onSettings: { go(.settings) }, onClose: { dismissBanner() })
+                    .padding(.horizontal, 14)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            ToastStack()
+                .padding(.horizontal, 18)
+            GlassTabBar(selected: $tab, ns: tabNs)
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+        }
+        .padding(.bottom, 2)
+        .animation(Motion.spring, value: client.connected)
+        .animation(Motion.snappy, value: bannerDismissed)
+        .animation(Motion.spring, value: tab)
+    }
+
     private var pageTransition: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity)
+        .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 14)).combined(with: .scale(scale: 0.985)),
+            removal: .opacity.combined(with: .scale(scale: 1.012))
+        )
+    }
+
+    private func go(_ target: Tab) {
+        guard tab != target else { return }
+        Haptics.select()
+        withAnimation(Motion.spring) { tab = target }
+    }
+
+    private func dismissBanner() {
+        Haptics.tap()
+        withAnimation(Motion.snappy) { bannerDismissed = true }
     }
 }
 
@@ -90,21 +117,24 @@ struct HeaderBar: View {
     let tab: Tab
 
     var body: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
                     .foregroundColor(Palette.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text(subtitle)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(Palette.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             DevicePill()
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
+        .padding(.horizontal, 18)
+        .padding(.top, 4)
         .padding(.bottom, 10)
     }
 
@@ -127,28 +157,46 @@ struct DevicePill: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(client.connected ? Palette.mint : Palette.muted)
+                .fill(dotColor)
                 .frame(width: 7, height: 7)
-            if let d = client.state?.device {
-                Text(d.name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Palette.text)
-                    .lineLimit(1)
-                if let b = d.battery, b >= 0 {
-                    Text("\(b)%")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(b <= 20 ? Palette.red : Palette.mint)
-                }
-            } else {
-                Text(client.connected ? "Chưa có máy" : "Chưa kết nối")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Palette.secondary)
-            }
+                .shadow(color: dotColor.opacity(0.7), radius: 4, x: 0, y: 0)
+            pillText
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Capsule().fill(.ultraThinMaterial))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
+        )
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.25), radius: 8, x: 0, y: 4)
+    }
+
+    private var dotColor: Color {
+        if client.connected { return Palette.mint }
+        return Palette.muted
+    }
+
+    @ViewBuilder
+    private var pillText: some View {
+        if let d = client.state?.device {
+            Text(d.name)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Palette.text)
+                .lineLimit(1)
+            if let b = d.battery, b >= 0 {
+                Text("\(b)%")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(b <= 20 ? Palette.red : Palette.mint)
+                    .numericTransition()
+            }
+        } else {
+            Text(client.connected ? "Chưa có máy" : "Chưa kết nối")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Palette.secondary)
+                .lineLimit(1)
+        }
     }
 }
 
@@ -159,78 +207,121 @@ struct GlassTabBar: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Tab.allCases) { t in
-                Button {
-                    if selected != t {
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { selected = t }
-                    }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: t.icon).font(.system(size: 18, weight: .semibold))
-                        Text(t.title).font(.system(size: 10, weight: .semibold)).lineLimit(1)
-                    }
-                    .foregroundColor(selected == t ? Palette.text : Palette.secondary.opacity(0.85))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(
-                        ZStack {
-                            if selected == t {
-                                Capsule()
-                                    .fill(.ultraThinMaterial)
-                                    .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.24), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom)))
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.38), lineWidth: 1))
-                                    .matchedGeometryEffect(id: "tab", in: ns)
-                            }
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
+                tabButton(t)
             }
         }
-        .padding(6)
-        .background(
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom)))
-                .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.45), radius: 20, x: 0, y: 10)
-        )
+        .padding(5)
+        .background(barBackground)
+    }
+
+    private func tabButton(_ t: Tab) -> some View {
+        let isSel: Bool = selected == t
+        return Button {
+            if selected != t {
+                Haptics.select()
+                withAnimation(Motion.spring) { selected = t }
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: t.icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .symbolBounce(isSel)
+                Text(t.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundColor(isSel ? Palette.text : Palette.secondary.opacity(0.85))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(selectedPill(isSel: isSel))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle(scale: 0.92))
+    }
+
+    @ViewBuilder
+    private func selectedPill(isSel: Bool) -> some View {
+        ZStack {
+            if isSel {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)))
+                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.62), Color.white.opacity(0.12)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                    .shadow(color: Palette.accent.opacity(0.35), radius: 10, x: 0, y: 4)
+                    .matchedGeometryEffect(id: "tabPill", in: ns)
+            }
+        }
+    }
+
+    private var barBackground: some View {
+        Capsule()
+            .fill(.ultraThinMaterial)
+            .overlay(Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom)))
+            .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.5), radius: 22, x: 0, y: 10)
     }
 }
 
 struct ConnectionBanner: View {
     @EnvironmentObject var client: BridgeClient
+    var onSettings: () -> Void
+    var onClose: () -> Void
 
     var body: some View {
-        GlassCard(padding: 14, radius: 22) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "wifi.exclamationmark").foregroundColor(Palette.amber)
-                    Text(client.connecting ? "Đang kết nối tới máy tính…" : "Chưa kết nối máy tính")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Palette.text)
-                }
-                if let e = client.lastError, !client.connected {
+        HStack(spacing: 9) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(Palette.amber)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(client.connecting ? "Đang kết nối tới máy tính…" : "Chưa kết nối máy tính")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(Palette.text)
+                    .lineLimit(1)
+                if let e = client.lastError {
                     Text(e)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11))
                         .foregroundColor(Palette.secondary)
-                        .lineLimit(2)
-                }
-                HStack(spacing: 8) {
-                    GlassField(placeholder: "http://192.168.1.5:8765", text: $client.serverUrl, keyboard: .URL)
-                    GlassField(placeholder: "Mã kết nối", text: $client.token).frame(width: 116)
-                }
-                HStack(spacing: 8) {
-                    PillButton(title: "Kết nối", icon: "link", action: { client.connect() })
-                    PillButton(title: "Đọc cấu hình", icon: "doc.badge.arrow.up", filled: false, action: {
-                        if client.loadConfigFromDocuments() {
-                            client.connect()
-                        } else {
-                            client.toast("Không thấy hoshino-bridge.json trong Documents. Trên máy tính hãy bấm \"Gửi pairing + cấu hình cho Hoshino Mobile\".", kind: "warn")
-                        }
-                    })
+                        .lineLimit(1)
                 }
             }
+            Spacer(minLength: 4)
+            Button {
+                Haptics.tap()
+                onSettings()
+            } label: {
+                Text("Cài đặt")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(hex: "#081020"))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(LinearGradient(colors: [Palette.accent, Palette.accent.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8))
+                    )
+            }
+            .buttonStyle(PressableStyle(scale: 0.93))
+            Button {
+                Haptics.tap()
+                onClose()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(Palette.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.white.opacity(0.08)))
+            }
+            .buttonStyle(PressableStyle(scale: 0.9))
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.amber.opacity(0.35), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.35), radius: 14, x: 0, y: 8)
+        )
     }
 }

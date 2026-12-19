@@ -325,7 +325,35 @@ public partial class MainWindow
         Check("bridge: /api/pairing/place ok", placeStatus == 200 && placeBody.Contains("placed"), placeBody.Substring(0, Math.Min(120, placeBody.Length)));
         var (pairStatus, pairBody) = await HttpCallAsync("GET", $"{bridge}/api/pairing", token);
         Check("bridge: /api/pairing status ok", pairStatus == 200 && pairBody.Contains("supportsRppairing"), $"status={pairStatus}");
-        var (uninstStatus, _) = await HttpCallAsync("POST", $"{bridge}/api/uninstall", token, JsonSerializer.Serialize(new Dictionary<string, object?> { ["bundleId"] = Library.First(a => a.Name.Contains("Second_App")).BundleId }));
+        // ---------- 8b. deactivate / activate (SideStore-style: keep IPA backup, reinstall later) ----------
+        var secondApp = Library.FirstOrDefault(a => a.Name.Contains("Second_App"));
+        if (secondApp != null)
+        {
+            var deactUi = await DeactivateCoreAsync(secondApp);
+            Check("deactivate: uninstalls + keeps IPA backup", deactUi.ok && secondApp.Deactivated && HasBackup(secondApp) && secondApp.PrimaryActionText == "Bật lại" && secondApp.DeviceStatusText.Contains("Đã tắt"),
+                $"ok={deactUi.ok} err={deactUi.error} backup={HasBackup(secondApp)}");
+            Check("deactivate: backup file stored in data dir/backups", File.Exists(BackupPathFor(secondApp)) && BackupPathFor(secondApp).StartsWith(Path.Combine(App.DataDir, "backups")), BackupPathFor(secondApp));
+            var (_, stateDeact) = await HttpCallAsync("GET", $"{bridge}/api/state", token);
+            Check("bridge: state reports deactivated + hasBackup", stateDeact.Contains("\"deactivated\":true") && stateDeact.Contains("\"hasBackup\":true"), "");
+            var actStatus2 = 0;
+            (actStatus2, _) = await HttpCallAsync("POST", $"{bridge}/api/activate", token, JsonSerializer.Serialize(new Dictionary<string, object?> { ["bundleId"] = secondApp.BundleId }));
+            var activated = await WaitUntilAsync(() => !_installing && !secondApp.Deactivated && secondApp.IsInstalledOnDevice == true, 15000);
+            Check("bridge: /api/activate reinstalls from backup", actStatus2 == 200 && activated && secondApp.PrimaryActionText == "Làm mới", $"status={actStatus2} deactivated={secondApp.Deactivated}");
+            var (deactStatus2, _) = await HttpCallAsync("POST", $"{bridge}/api/deactivate", token, JsonSerializer.Serialize(new Dictionary<string, object?> { ["bundleId"] = secondApp.BundleId }));
+            Check("bridge: /api/deactivate ok", deactStatus2 == 200 && secondApp.Deactivated, $"status={deactStatus2}");
+            var expBefore = secondApp.ExpiresAt;
+            await Task.Delay(1100);
+            var (raStatus, _) = await HttpCallAsync("POST", $"{bridge}/api/refresh_all", token, "{}");
+            await WaitUntilAsync(() => !_refreshingAll && !_installing, 25000);
+            await Task.Delay(300);
+            Check("refresh all skips deactivated apps", raStatus == 200 && secondApp.Deactivated && secondApp.ExpiresAt == expBefore, $"status={raStatus}");
+        }
+        else
+        {
+            Check("deactivate: second app exists", false);
+        }
+        var uninstTarget = secondApp?.BundleId ?? Library.First(a => a.Name.Contains("Second_App")).BundleId;
+        var (uninstStatus, _) = await HttpCallAsync("POST", $"{bridge}/api/uninstall", token, JsonSerializer.Serialize(new Dictionary<string, object?> { ["bundleId"] = uninstTarget }));
         Check("bridge: /api/uninstall ok", uninstStatus == 200, uninstStatus.ToString());
         var (logoutStatus, _) = await HttpCallAsync("POST", $"{bridge}/api/logout", token, "{}");
         var loggedOut = await WaitUntilAsync(() => _account == null && LoginForm.Visibility == Visibility.Visible, 6000);
@@ -346,5 +374,7 @@ public partial class MainWindow
         ShowPage("apps");
         await Task.Delay(200);
         Capture("25-apps-after-features");
+        await Task.Delay(120);
+        Capture("26-apps-deactivated");
     }
 }

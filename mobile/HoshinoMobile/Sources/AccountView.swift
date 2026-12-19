@@ -327,16 +327,18 @@ struct TwoFactorSheet: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: 8) {
-            PillButton(title: "Xác nhận", icon: "checkmark", disabled: code.count < 6, action: {
+        VStack(spacing: 8) {
+            PillButton(title: "Xác nhận", icon: "checkmark", disabled: code.count < 6, fullWidth: true, action: {
                 Task { await client.submit2fa(action: "submit_code", code: code) }
             })
-            PillButton(title: "Gửi tới thiết bị", filled: false, action: {
-                Task { await client.submit2fa(action: "send_to_devices") }
-            })
-            PillButton(title: "Gửi lại", filled: false, action: {
-                Task { await client.submit2fa(action: "resend") }
-            })
+            HStack(spacing: 8) {
+                PillButton(title: "Gửi tới thiết bị", icon: "iphone.radiowaves.left.and.right", filled: false, compact: true, action: {
+                    Task { await client.submit2fa(action: "send_to_devices") }
+                })
+                PillButton(title: "Gửi lại", icon: "arrow.clockwise", filled: false, compact: true, action: {
+                    Task { await client.submit2fa(action: "resend") }
+                })
+            }
         }
     }
 
@@ -350,7 +352,7 @@ struct TwoFactorSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(others) { n in
-                        PillButton(title: "Gửi SMS tới " + n.numberWithDialCode, icon: "message.fill", filled: false, action: {
+                        PillButton(title: "Gửi SMS tới " + n.numberWithDialCode, icon: "message.fill", filled: false, compact: true, action: {
                             Task { await client.submit2fa(action: "send_sms", numberId: n.id) }
                         })
                     }

@@ -349,8 +349,9 @@
                                                         </StackPanel>
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <Button Style="{StaticResource BtnPrimary}" Click="RefreshApp_Click" Tag="{Binding}" Content="Làm mới" IsEnabled="{Binding CanAct}" Height="34" Padding="14,0" />
-                                                        <Button Style="{StaticResource BtnGhost}" Click="UninstallApp_Click" Tag="{Binding}" Content="Gỡ" Margin="8,0,0,0" Height="34" Padding="14,0" IsEnabled="{Binding CanAct}" />
+                                                        <Button Style="{StaticResource BtnPrimary}" Click="PrimaryAppAction_Click" Tag="{Binding}" Content="{Binding PrimaryActionText}" IsEnabled="{Binding CanAct}" Height="34" Padding="14,0" />
+                                                        <Button Style="{StaticResource BtnGhost}" Click="DeactivateApp_Click" Tag="{Binding}" Content="Tắt" ToolTip="Tắt ứng dụng: gỡ khỏi iPhone nhưng giữ bản sao lưu IPA để bật lại sau (giống SideStore)" Margin="8,0,0,0" Height="34" Padding="14,0" IsEnabled="{Binding CanAct}" Visibility="{Binding ActiveVisibility}" />
+                                                        <Button Style="{StaticResource BtnGhost}" Click="UninstallApp_Click" Tag="{Binding}" Content="Gỡ" Margin="8,0,0,0" Height="34" Padding="14,0" IsEnabled="{Binding CanAct}" Visibility="{Binding ActiveVisibility}" />
                                                         <Button Style="{StaticResource BtnIcon}" Click="RemoveApp_Click" Tag="{Binding}" ToolTip="Xoá khỏi thư viện" Content="&#xE74D;" Margin="6,0,0,0" Width="34" Height="34" />
                                                     </StackPanel>
                                                 </Grid>

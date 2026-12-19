@@ -4,29 +4,27 @@ struct AppsView: View {
     @EnvironmentObject var client: BridgeClient
     @State private var confirmApp: AppState?
     @State private var confirmAction: String = ""
+    @State private var appeared = false
+
+    private var apps: [AppState] { client.state?.apps ?? [] }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 12) {
-                HStack(spacing: 10) {
-                    PillButton(title: "Làm mới tất cả", icon: "arrow.triangle.2.circlepath", action: {
-                        Task { await client.refreshAll() }
-                    })
-                    Spacer()
-                    if client.state?.refreshingAll == true || client.state?.installing == true {
-                        ProgressView().tint(Palette.accent)
-                    }
-                    autoBadge
-                }
-                let apps = client.state?.apps ?? []
+                topBar
                 if apps.isEmpty {
-                    emptyCard
+                    EmptyStateCard(icon: "square.stack.3d.up.fill",
+                                   title: "Thư viện trống",
+                                   message: "Vào tab Nguồn để tải ứng dụng từ nguồn AltStore/SideStore, hoặc cài IPA từ máy tính trong tab Cài IPA.")
+                        .staggered(appeared, index: 0)
                 } else {
-                    ForEach(apps) { app in
-                        AppRow(app: app,
-                               onRefresh: { Task { await client.refresh(app.bundleId) } },
-                               onUninstall: { confirmApp = app; confirmAction = "uninstall" },
-                               onRemove: { confirmApp = app; confirmAction = "remove" })
+                    ForEach(Array(apps.enumerated()), id: \.offset) { pair in
+                        AppRow(app: pair.element,
+                               onPrimary: { Task { await primaryAction(pair.element) } },
+                               onDeactivate: { askConfirm(pair.element, "deactivate") },
+                               onUninstall: { askConfirm(pair.element, "uninstall") },
+                               onRemove: { askConfirm(pair.element, "remove") })
+                            .staggered(appeared, index: pair.offset)
                     }
                 }
                 if client.state?.installing == true && client.state?.refreshingAll != true {
@@ -35,127 +33,234 @@ struct AppsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-            .padding(.bottom, 120)
+            .padding(.bottom, 132)
         }
-        .confirmationDialog(dialogTitle,
-                            isPresented: Binding(get: { confirmApp != nil }, set: { if !$0 { confirmApp = nil } }),
-                            titleVisibility: .visible) {
-            if confirmAction == "uninstall", let app = confirmApp {
-                Button("Gỡ khỏi iPhone", role: .destructive) { Task { await client.uninstall(app.bundleId) } }
-            }
-            if confirmAction == "remove", let app = confirmApp {
-                Button("Xoá khỏi thư viện", role: .destructive) { Task { await client.remove(app.bundleId) } }
-            }
-            Button("Huỷ", role: .cancel) { }
+        .confirmationDialog(dialogTitle, isPresented: Binding(get: { confirmApp != nil }, set: { if !$0 { confirmApp = nil } }), titleVisibility: .visible) {
+            confirmButtons
         } message: {
-            Text(confirmAction == "uninstall"
-                 ? "Ứng dụng bị xoá khỏi thiết bị nhưng vẫn còn trong thư viện để cài lại."
-                 : "Ứng dụng trên iPhone (nếu có) không bị ảnh hưởng.")
+            Text(dialogMessage)
+        }
+        .onAppear {
+            withAnimation(Motion.gentle) { appeared = true }
         }
     }
 
-    private var dialogTitle: String {
-        let name = confirmApp?.displayName ?? ""
-        return confirmAction == "uninstall" ? "Gỡ \(name) khỏi iPhone?" : "Xoá \(name) khỏi thư viện?"
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            PillButton(title: "Làm mới tất cả", icon: "arrow.triangle.2.circlepath", action: {
+                Task { await client.refreshAll() }
+            })
+            if client.state?.refreshingAll == true || client.state?.installing == true {
+                ProgressView().tint(Palette.accent)
+            }
+            Spacer(minLength: 4)
+            autoBadge
+        }
     }
 
     private var autoBadge: some View {
-        let on = client.state?.settings?.autoRefresh ?? true
-        return Chip(text: on ? "Tự động: BẬT" : "Tự động: TẮT",
+        let on: Bool = client.state?.settings?.autoRefresh ?? true
+        return Chip(text: on ? "Tự động" : "Tắt tự động",
+                    icon: on ? "bolt.fill" : "bolt.slash.fill",
                     color: on ? Palette.mint : Palette.muted,
                     bg: (on ? Palette.mint : Color.white).opacity(on ? 0.16 : 0.08))
     }
 
-    private var emptyCard: some View {
-        GlassCard(padding: 24) {
-            VStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(Palette.accent.opacity(0.18)).frame(width: 68, height: 68)
-                    Image(systemName: "square.stack.3d.up.fill").font(.system(size: 28)).foregroundColor(Palette.accent)
-                }
-                Text("Thư viện trống").font(.system(size: 17, weight: .semibold)).foregroundColor(Palette.text)
-                Text("Vào tab Nguồn để tải ứng dụng từ nguồn AltStore/SideStore, hoặc cài IPA từ máy tính trong tab Cài IPA.")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Palette.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
+    private func primaryAction(_ app: AppState) async {
+        if app.deactivated == true {
+            await client.activate(app.bundleId)
+        } else {
+            await client.refresh(app.bundleId)
         }
+    }
+
+    private func askConfirm(_ app: AppState, _ action: String) {
+        Haptics.tap()
+        confirmAction = action
+        confirmApp = app
+    }
+
+    private var dialogTitle: String {
+        let name = confirmApp?.displayName ?? ""
+        switch confirmAction {
+        case "deactivate": return "Tắt \(name)?"
+        case "uninstall": return "Gỡ \(name) khỏi iPhone?"
+        case "remove": return "Xoá \(name) khỏi thư viện?"
+        default: return name
+        }
+    }
+
+    private var dialogMessage: String {
+        switch confirmAction {
+        case "deactivate":
+            return "Ứng dụng sẽ bị gỡ khỏi iPhone nhưng Hoshino giữ lại bản sao lưu IPA trong thư viện. Khi cần dùng lại, bấm \"Bật lại\" để ký & cài lại (dữ liệu trong app trên máy sẽ mất như khi gỡ app)."
+        case "uninstall":
+            return "Ứng dụng bị xoá khỏi thiết bị nhưng vẫn còn trong thư viện để cài lại."
+        case "remove":
+            return "Ứng dụng trên iPhone (nếu có) không bị ảnh hưởng. Bản sao lưu IPA cũng sẽ bị xoá."
+        default:
+            return ""
+        }
+    }
+
+    @ViewBuilder
+    private var confirmButtons: some View {
+        if confirmAction == "deactivate", let app = confirmApp {
+            Button("Tắt ứng dụng", role: .destructive) {
+                let id = app.bundleId
+                Task { await client.deactivate(id) }
+            }
+        }
+        if confirmAction == "uninstall", let app = confirmApp {
+            Button("Gỡ khỏi iPhone", role: .destructive) {
+                let id = app.bundleId
+                Task { await client.uninstall(id) }
+            }
+        }
+        if confirmAction == "remove", let app = confirmApp {
+            Button("Xoá khỏi thư viện", role: .destructive) {
+                let id = app.bundleId
+                Task { await client.remove(id) }
+            }
+        }
+        Button("Huỷ", role: .cancel) { }
     }
 }
 
 struct AppRow: View {
     let app: AppState
-    let onRefresh: () -> Void
+    let onPrimary: () -> Void
+    let onDeactivate: () -> Void
     let onUninstall: () -> Void
     let onRemove: () -> Void
 
+    private var deactivated: Bool { app.deactivated == true }
+
     var body: some View {
-        GlassCard(padding: 14, radius: 24) {
+        GlassCard(padding: 14, radius: 26, tint: deactivated ? Palette.amber : nil) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
                     AppIcon(name: app.displayName, bundleId: app.bundleId, colorHex: app.color, base64: app.iconBase64, size: 52)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(app.displayName)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(Palette.text)
-                            .lineLimit(1)
-                        Text(app.bundleId)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(Palette.muted)
-                            .lineLimit(1)
-                        HStack(spacing: 6) {
-                            Chip(text: "v" + (app.version ?? "?"))
-                            let info = expiryInfo(app.expiresAt)
-                            Chip(text: info.text, color: info.color, bg: info.bg)
-                        }
-                    }
+                        .opacity(deactivated ? 0.55 : 1)
+                    infoColumn
                     Spacer(minLength: 4)
-                    Menu {
-                        Button { onRefresh() } label: { Label("Làm mới", systemImage: "arrow.triangle.2.circlepath") }
-                        Button { onUninstall() } label: { Label("Gỡ khỏi iPhone", systemImage: "trash") }
-                        Button(role: .destructive) { onRemove() } label: { Label("Xoá khỏi thư viện", systemImage: "minus.circle") }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(Palette.text)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(.ultraThinMaterial))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
-                    }
+                    menuButton
                 }
-                HStack(spacing: 6) {
-                    Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(statusText).font(.system(size: 12, weight: .medium)).foregroundColor(Palette.secondary)
-                    Spacer()
-                    if let exp = parseIsoDate(app.expiresAt) {
-                        Text("Hết hạn " + formatDate(exp)).font(.system(size: 11.5)).foregroundColor(Palette.muted)
-                    }
-                }
+                statusRow
                 if app.isBusy == true {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ProgressView(value: min(max(app.progress ?? 0, 0), 1))
-                            .progressViewStyle(.linear)
-                            .tint(Palette.accent)
-                        Text(app.busyText ?? "Đang xử lý…").font(.system(size: 12)).foregroundColor(Palette.secondary).lineLimit(1)
-                    }
+                    busyView
                 } else {
-                    HStack {
-                        PillButton(title: "Làm mới", icon: "arrow.triangle.2.circlepath", action: onRefresh)
-                        Spacer()
-                    }
+                    actionRow
                 }
             }
         }
     }
 
+    private var infoColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(app.displayName)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Palette.text)
+                .lineLimit(1)
+            Text(app.bundleId)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(Palette.muted)
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                Chip(text: "v" + (app.version ?? "?"))
+                badge
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var badge: some View {
+        if deactivated {
+            Chip(text: "Đã tắt", icon: "pause.fill", color: Palette.amber, bg: Palette.amber.opacity(0.16))
+        } else {
+            let info = expiryInfo(app.expiresAt)
+            Chip(text: info.text, color: info.color, bg: info.bg)
+        }
+    }
+
+    private var statusRow: some View {
+        HStack(spacing: 6) {
+            Circle().fill(statusColor).frame(width: 7, height: 7)
+            Text(statusText)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(Palette.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            trailingStatus
+        }
+    }
+
+    @ViewBuilder
+    private var trailingStatus: some View {
+        if deactivated {
+            Text("Có bản sao lưu IPA")
+                .font(.system(size: 11.5))
+                .foregroundColor(Palette.muted)
+                .lineLimit(1)
+        } else if let exp = parseIsoDate(app.expiresAt) {
+            Text("Hết hạn " + formatDate(exp))
+                .font(.system(size: 11.5))
+                .foregroundColor(Palette.muted)
+                .lineLimit(1)
+        }
+    }
+
+    private var menuButton: some View {
+        Menu {
+            if deactivated {
+                Button { onPrimary() } label: { Label("Bật lại ứng dụng", systemImage: "play.fill") }
+            } else {
+                Button { onPrimary() } label: { Label("Làm mới", systemImage: "arrow.triangle.2.circlepath") }
+                Button { onDeactivate() } label: { Label("Tắt (giữ bản sao lưu)", systemImage: "pause.circle") }
+                Button { onUninstall() } label: { Label("Gỡ khỏi iPhone", systemImage: "trash") }
+            }
+            Button(role: .destructive) { onRemove() } label: { Label("Xoá khỏi thư viện", systemImage: "minus.circle") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(Palette.text)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(.ultraThinMaterial))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+        }
+    }
+
+    private var busyView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            GlassProgressBar(value: app.progress ?? 0)
+            Text(app.busyText ?? "Đang xử lý…")
+                .font(.system(size: 12))
+                .foregroundColor(Palette.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 8) {
+            if deactivated {
+                PillButton(title: "Bật lại", icon: "play.fill", tint: Palette.amber, fullWidth: true, action: onPrimary)
+            } else {
+                PillButton(title: "Làm mới", icon: "arrow.triangle.2.circlepath", action: onPrimary)
+                PillButton(title: "Tắt", icon: "pause.fill", filled: false, action: onDeactivate)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
     private var statusText: String {
+        if deactivated { return "Đã tắt · giữ bản sao lưu" }
         if app.isInstalledOnDevice == true { return "Đang có trên máy" }
         if app.isInstalledOnDevice == false { return "Không thấy trên máy" }
         return "Chưa kiểm tra"
     }
 
     private var statusColor: Color {
+        if deactivated { return Palette.amber }
         if app.isInstalledOnDevice == true { return Palette.mint }
         if app.isInstalledOnDevice == false { return Palette.amber }
         return Palette.muted

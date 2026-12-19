@@ -44,6 +44,8 @@ struct AppState: Codable, Identifiable {
     var iconBase64: String?
     var expiresAt: String?
     var isInstalledOnDevice: Bool?
+    var deactivated: Bool?
+    var hasBackup: Bool?
     var isBusy: Bool?
     var progress: Double?
     var busyText: String?
@@ -161,6 +163,8 @@ struct BridgeEvent: Codable {
     var value: Double?
     var name: String?
     var reason: String?
+    var refresh: Bool?
+    var activate: Bool?
     var params: TwoFactorParams?
     var certs: [MaxCert]?
     var level: String?

@@ -769,6 +769,180 @@ public partial class MainWindow
         return await RunInstallAsync(_ipaPath, null);
     }
 
+    // ============================================================ deactivate / activate (SideStore-style)
+
+    private static string BackupDir => Path.Combine(App.DataDir, "backups");
+
+    private static string BackupPathFor(LibraryApp app)
+    {
+        var id = string.IsNullOrEmpty(app.BundleId) ? app.OriginalBundleId : app.BundleId;
+        var safe = string.Concat((id ?? "app").Select(c => char.IsLetterOrDigit(c) || c == '.' || c == '-' || c == '_' ? c : '_'));
+        if (safe.Length > 80) safe = safe[..80];
+        return Path.Combine(BackupDir, safe + ".ipa");
+    }
+
+    private static bool HasBackup(LibraryApp app)
+    {
+        try
+        {
+            var b = BackupPathFor(app);
+            return File.Exists(b) && new FileInfo(b).Length > 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Copies the original IPA into the backup folder so the app can be activated again later.</summary>
+    private bool EnsureBackup(LibraryApp app)
+    {
+        var backup = BackupPathFor(app);
+        try
+        {
+            Directory.CreateDirectory(BackupDir);
+            var hasBackup = File.Exists(backup) && new FileInfo(backup).Length > 0;
+            var hasSource = !string.IsNullOrEmpty(app.IpaPath) && File.Exists(app.IpaPath);
+            if (hasSource && string.Equals(Path.GetFullPath(app.IpaPath), Path.GetFullPath(backup), StringComparison.OrdinalIgnoreCase))
+                return hasBackup;
+            if (hasBackup)
+            {
+                if (hasSource && File.GetLastWriteTimeUtc(app.IpaPath) > File.GetLastWriteTimeUtc(backup))
+                    File.Copy(app.IpaPath, backup, true);
+                return true;
+            }
+            if (hasSource)
+            {
+                File.Copy(app.IpaPath, backup, true);
+                AddLog("info", "ui", $"Đã lưu bản sao lưu IPA cho {app.Name} ({FormatSize(new FileInfo(backup).Length)}).");
+                return true;
+            }
+            return false;
+        }
+        catch (Exception ex)
+        {
+            AddLog("warn", "ui", "Không tạo được bản sao lưu IPA: " + ex.Message);
+            return false;
+        }
+    }
+
+    private static void DeleteBackup(LibraryApp app)
+    {
+        try
+        {
+            var b = BackupPathFor(app);
+            if (File.Exists(b)) File.Delete(b);
+        }
+        catch { }
+    }
+
+    /// <summary>Best IPA source for reinstalling: backup first, then the original path.</summary>
+    private static string? InstallSourceFor(LibraryApp app)
+    {
+        try
+        {
+            var backup = BackupPathFor(app);
+            if (File.Exists(backup) && new FileInfo(backup).Length > 0) return backup;
+        }
+        catch { }
+        if (!string.IsNullOrEmpty(app.IpaPath) && File.Exists(app.IpaPath)) return app.IpaPath;
+        return null;
+    }
+
+    private async Task<(bool ok, string error)> DeactivateCoreAsync(LibraryApp app)
+    {
+        if (app.IsBusy) return (false, "Ứng dụng đang được xử lý.");
+        if (_installing) return (false, "Đang có tác vụ cài đặt khác chạy, vui lòng đợi.");
+        if (_account?.LoggedIn != true) return (false, "Bạn cần đăng nhập Apple ID trước.");
+        if (!EnsureBackup(app))
+            return (false, "Không tìm thấy file IPA gốc để sao lưu. Hãy cài lại từ file IPA rồi thử lại.");
+        var dev = _selectedDevice;
+        var installedKnown = app.IsInstalledOnDevice;
+        if (installedKnown == null && dev != null && dev.Trusted && _engine != null && _engine.IsRunning)
+        {
+            try
+            {
+                var res = await _engine.CallAsync("list_installed_apps", new { udid = dev.Udid }, 30000);
+                installedKnown = res.TryGetProperty("apps", out var arr) && arr.ValueKind == JsonValueKind.Array &&
+                                 arr.EnumerateArray().Any(x => x.TryGetProperty("bundleId", out var b) && b.ValueKind == JsonValueKind.String && b.GetString() == app.BundleId);
+            }
+            catch { }
+        }
+        if (installedKnown != false)
+        {
+            if (dev == null || !dev.Trusted) return (false, "Chưa có iPhone nào được kết nối và tin cậy.");
+            if (_engine == null || !_engine.IsRunning) return (false, "Engine chưa chạy.");
+            try
+            {
+                await _engine.CallAsync("uninstall_app", new { udid = dev.Udid, bundleId = app.BundleId }, 60000);
+            }
+            catch (EngineException ex)
+            {
+                // The app may already be gone from the device: verify before failing.
+                var stillThere = true;
+                try
+                {
+                    var check = await _engine.CallAsync("list_installed_apps", new { udid = dev.Udid }, 30000);
+                    stillThere = check.TryGetProperty("apps", out var arr2) && arr2.ValueKind == JsonValueKind.Array &&
+                                 arr2.EnumerateArray().Any(x => x.TryGetProperty("bundleId", out var b2) && b2.ValueKind == JsonValueKind.String && b2.GetString() == app.BundleId);
+                }
+                catch { }
+                if (stillThere) return (false, FirstLine(ex.Message));
+                AddLog("warn", "ui", $"Lệnh gỡ {app.Name} báo lỗi ({FirstLine(ex.Message)}) nhưng ứng dụng không còn trên máy — vẫn tắt và giữ bản sao lưu.");
+            }
+        }
+        app.Deactivated = true;
+        app.IsInstalledOnDevice = false;
+        _installedOnDevice?.Remove(app.BundleId);
+        Store.SaveLibrary(Library);
+        UpdateLibraryDerived();
+        AddLog("info", "ui", $"Đã tắt {app.Name} — đã gỡ khỏi iPhone, giữ bản sao lưu IPA.");
+        PushBridgeEvent("state_changed", new() { ["reason"] = "deactivate" });
+        return (true, "");
+    }
+
+    private async Task<bool> DeactivateAppAsync(LibraryApp app)
+    {
+        var (ok, error) = await DeactivateCoreAsync(app);
+        if (!ok)
+        {
+            AddLog("error", "ui", $"Tắt {app.Name} thất bại: {error}");
+            Toast($"Không tắt được {app.Name}: {error}", "error");
+            return false;
+        }
+        Toast($"Đã tắt {app.Name}. Bản sao lưu IPA được giữ lại — bấm \"Bật lại\" khi cần.", "success");
+        return true;
+    }
+
+    private async Task<bool> ActivateAppAsync(LibraryApp app)
+    {
+        if (_installing)
+        {
+            Toast("Đang có tác vụ cài đặt khác chạy, vui lòng đợi.", "warn");
+            return false;
+        }
+        var src = InstallSourceFor(app);
+        if (src == null)
+        {
+            Toast($"Không tìm thấy bản sao lưu IPA của {app.Name}. Hãy xoá khỏi thư viện và cài lại từ file IPA.", "error");
+            AddLog("error", "ui", $"Không tìm thấy IPA hoặc bản sao lưu cho {app.Name}");
+            return false;
+        }
+        var fromBackup = string.Equals(Path.GetFullPath(src), Path.GetFullPath(BackupPathFor(app)), StringComparison.OrdinalIgnoreCase);
+        AddLog("info", "ui", $"Bật lại {app.Name} ({app.BundleId}) từ {(fromBackup ? "bản sao lưu" : "IPA gốc")}…");
+        return await RunInstallAsync(src, app);
+    }
+
+    private async void PrimaryAppAction_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not LibraryApp app) return;
+        if (app.Deactivated) await ActivateAppAsync(app);
+        else await RefreshSingleAsync(app);
+    }
+
+    private async void DeactivateApp_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not LibraryApp app) return;
+        ShowConfirm($"Tắt {app.Name}?", "Giống SideStore: ứng dụng bị gỡ khỏi iPhone nhưng Hoshino giữ lại bản sao lưu IPA trong thư viện. Khi cần dùng lại, bấm \"Bật lại\" để ký & cài lại (dữ liệu trong app trên máy sẽ mất như khi gỡ app).", "Tắt ứng dụng", async () => await DeactivateAppAsync(app));
+    }
+
     // ============================================================ shared by bridge
 
     private async Task LogoutCoreAsync()
@@ -795,7 +969,8 @@ public partial class MainWindow
         if (dev == null || _engine == null || !_engine.IsRunning) return (false, "Chưa có thiết bị hoặc engine chưa chạy.");
         try
         {
-            await _engine.CallAsync("uninstall_app", new { udid = dev.Udid, bundleId = app.BundleId }, 60000);
+            if (!app.Deactivated && app.IsInstalledOnDevice != false)
+                await _engine.CallAsync("uninstall_app", new { udid = dev.Udid, bundleId = app.BundleId }, 60000);
             app.IsInstalledOnDevice = false;
             _installedOnDevice?.Remove(app.BundleId);
             AddLog("info", "ui", $"Đã gỡ {app.Name} khỏi iPhone.");

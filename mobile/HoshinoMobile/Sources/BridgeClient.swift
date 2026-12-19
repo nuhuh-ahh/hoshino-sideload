@@ -35,6 +35,7 @@ final class BridgeClient: ObservableObject {
 
     private var cursor: Int64 = 0
     private var loopTask: Task<Void, Never>?
+    private var announceConnect = true
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 40
@@ -80,13 +81,14 @@ final class BridgeClient: ObservableObject {
         return FileManager.default.fileExists(atPath: docs.appendingPathComponent("PairingFile.plist").path)
     }
 
-    func connect() {
+    func connect(announce: Bool = true) {
         saveConfig()
         guard isConfigured else {
             toast("Nhập địa chỉ máy tính và mã kết nối trước.", kind: "warn")
             return
         }
         loopTask?.cancel()
+        announceConnect = announce
         connected = false
         connecting = true
         lastError = nil
@@ -112,7 +114,9 @@ final class BridgeClient: ObservableObject {
                 connected = true
                 connecting = false
                 lastError = nil
-                if firstConnect { toast("Đã kết nối tới máy tính.", kind: "success") }
+                if firstConnect && announceConnect {
+                    toast("Đã kết nối tới máy tính.", kind: "success")
+                }
                 var needState = false
                 for ev in resp.events {
                     if handle(ev) { needState = true }
@@ -155,14 +159,32 @@ final class BridgeClient: ObservableObject {
             }
             return true
         case "install_done":
+            let isActivate: Bool = ev.activate == true
+            let isRefresh: Bool = ev.refresh == true
+            let name: String = ev.name ?? "Ứng dụng"
             if ev.ok == true {
-                let msg = (ev.name ?? "Ứng dụng") + " đã cài xong"
+                let msg: String
+                if isActivate { msg = name + " đã bật lại" }
+                else if isRefresh { msg = name + " đã làm mới" }
+                else { msg = name + " đã cài xong" }
                 installDone = InstallDoneInfo(ok: true, message: msg)
-                toast("Đã cài " + (ev.name ?? "ứng dụng") + " lên iPhone.", kind: "success")
+                if isActivate {
+                    Haptics.success()
+                    toast("Đã bật lại " + name + " trên iPhone.", kind: "success")
+                } else if isRefresh {
+                    Haptics.success()
+                    toast("Đã làm mới " + name + ".", kind: "success")
+                } else {
+                    Haptics.success()
+                    toast("Đã cài " + name + " lên iPhone.", kind: "success")
+                }
             } else {
-                let msg = ev.error ?? "Cài đặt thất bại"
+                let msg: String = ev.error ?? "Cài đặt thất bại"
                 installDone = InstallDoneInfo(ok: false, message: msg)
-                toast("Cài đặt thất bại: " + msg, kind: "error")
+                Haptics.error()
+                if isActivate { toast("Bật lại thất bại: " + msg, kind: "error") }
+                else if isRefresh { toast("Làm mới thất bại: " + msg, kind: "error") }
+                else { toast("Cài đặt thất bại: " + msg, kind: "error") }
             }
             return true
         case "progress":
@@ -270,6 +292,19 @@ final class BridgeClient: ObservableObject {
 
     func refresh(_ bundleId: String) async {
         _ = await post("/api/refresh", ["bundleId": bundleId], timeout: 15)
+    }
+
+    /// Re-signs & reinstalls a deactivated app from its IPA backup on the PC.
+    func activate(_ bundleId: String) async {
+        _ = await post("/api/activate", ["bundleId": bundleId], timeout: 15)
+    }
+
+    /// SideStore-style deactivate: uninstalls from iPhone but keeps the IPA backup on the PC.
+    func deactivate(_ bundleId: String) async {
+        if await post("/api/deactivate", ["bundleId": bundleId], timeout: 90) {
+            Haptics.success()
+            toast("Đã tắt ứng dụng. Bản sao lưu IPA được giữ lại để bật lại sau.", kind: "success")
+        }
     }
 
     func refreshAll() async {

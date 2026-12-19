@@ -263,6 +263,7 @@ public partial class MainWindow : Window
                 ProfileName = d.ProfileName,
                 InstalledAt = d.InstalledAt,
                 ExpiresAt = d.ExpiresAt,
+                Deactivated = d.Deactivated,
             };
             Library.Add(app);
         }
@@ -1276,7 +1277,7 @@ public partial class MainWindow : Window
         if (BtnInstall != null)
             BtnInstall.IsEnabled = !_installing && logged && devOk && _ipaMeta != null;
         if (BtnRefreshAll != null)
-            BtnRefreshAll.IsEnabled = !_installing && logged && devOk && Library.Count > 0;
+            BtnRefreshAll.IsEnabled = !_installing && logged && devOk && Library.Any(a => !a.Deactivated);
 
         if (InstallHint == null) return;
         if (_installing)
@@ -1507,15 +1508,22 @@ public partial class MainWindow : Window
             app = new LibraryApp { BundleId = bundleId, IpaPath = path, Color = LibraryApp.PickColor(bundleId) };
             Library.Add(app);
         }
-        app.BundleId = bundleId;
+        // Reinstalling from a backup copy can report a filename-derived identity (mock engine);
+        // keep the library identity when the bundle id does not actually match the stored app.
         var orig = Str(res, "originalBundleId");
-        if (!string.IsNullOrEmpty(orig)) app.OriginalBundleId = orig;
-        app.Name = Str(res, "name");
-        app.Version = Str(res, "version");
+        var keepIdentity = target != null && !string.IsNullOrEmpty(target.OriginalBundleId) && !string.IsNullOrEmpty(orig) && orig != target.OriginalBundleId;
+        if (!keepIdentity)
+        {
+            app.BundleId = bundleId;
+            if (!string.IsNullOrEmpty(orig)) app.OriginalBundleId = orig;
+            app.Name = Str(res, "name");
+            app.Version = Str(res, "version");
+        }
         app.IpaPath = path;
         app.ProfileName = Str(res, "profileName");
         app.InstalledAt = now;
         app.ExpiresAt = expires;
+        app.Deactivated = false;
         var icon = Str(res, "iconBase64");
         if (!string.IsNullOrEmpty(icon)) app.IconBase64 = icon;
         app.SetDeviceConnected(true);
@@ -1567,13 +1575,14 @@ public partial class MainWindow : Window
 
         _installing = true;
         _installTarget = target;
+        var wasDeactivated = target?.Deactivated == true;
         UpdateActionAvailability();
 
         if (target != null)
         {
             target.IsBusy = true;
             target.Progress = 0;
-            target.BusyText = "Đang chuẩn bị…";
+            target.BusyText = wasDeactivated ? "Đang bật lại ứng dụng…" : "Đang chuẩn bị…";
         }
         else
         {
@@ -1597,13 +1606,14 @@ public partial class MainWindow : Window
             else
             {
                 var exp = app.ExpiresAt?.ToLocalTime().ToString("HH:mm dd/MM/yyyy") ?? "—";
-                Toast($"Đã làm mới {app.Name}. Hạn mới: {exp}.", "success");
+                if (wasDeactivated) Toast($"Đã bật lại {app.Name}. Hạn mới: {exp}.", "success");
+                else Toast($"Đã làm mới {app.Name}. Hạn mới: {exp}.", "success");
             }
             _installedOnDevice ??= new HashSet<string>(StringComparer.Ordinal);
             _installedOnDevice.Add(app.BundleId);
             app.IsInstalledOnDevice = true;
             Store.SaveLibrary(Library);
-            PushBridgeEvent("install_done", new() { ["ok"] = true, ["name"] = app.Name, ["bundleId"] = app.BundleId, ["refresh"] = target != null });
+            PushBridgeEvent("install_done", new() { ["ok"] = true, ["name"] = app.Name, ["bundleId"] = app.BundleId, ["refresh"] = target != null, ["activate"] = wasDeactivated });
             PushBridgeEvent("state_changed", new() { ["reason"] = "install" });
             OnInstallCompletedHook();
             return true;
@@ -1611,10 +1621,10 @@ public partial class MainWindow : Window
         catch (EngineException ex)
         {
             AddLog("error", "ui", $"Cài đặt thất bại: {ex.Message}");
-            PushBridgeEvent("install_done", new() { ["ok"] = false, ["error"] = FirstLine(ex.Message), ["kind"] = ex.Kind, ["refresh"] = target != null });
+            PushBridgeEvent("install_done", new() { ["ok"] = false, ["error"] = FirstLine(ex.Message), ["kind"] = ex.Kind, ["refresh"] = target != null, ["activate"] = wasDeactivated });
             if (target != null)
             {
-                Toast($"Làm mới {target.Name} thất bại: {FirstLine(ex.Message)}", "error");
+                Toast(wasDeactivated ? $"Bật lại {target.Name} thất bại: {FirstLine(ex.Message)}" : $"Làm mới {target.Name} thất bại: {FirstLine(ex.Message)}", "error");
             }
             else
             {
@@ -1681,6 +1691,7 @@ public partial class MainWindow : Window
         {
             foreach (var app in Library.ToList())
             {
+                if (app.Deactivated) continue; // deactivated apps stay off until activated again
                 if (string.IsNullOrEmpty(app.IpaPath) || !File.Exists(app.IpaPath))
                 {
                     fail++;
@@ -1690,7 +1701,8 @@ public partial class MainWindow : Window
                 var success = await RunInstallAsync(app.IpaPath, app);
                 if (success) ok++; else fail++;
             }
-            Toast(fail == 0 ? $"Đã làm mới {ok} ứng dụng." : $"Đã làm mới {ok}, thất bại {fail} ứng dụng.", fail == 0 ? "success" : "warn");
+            if (ok == 0 && fail == 0) Toast("Không có ứng dụng nào đang bật để làm mới.", "info");
+            else Toast(fail == 0 ? $"Đã làm mới {ok} ứng dụng." : $"Đã làm mới {ok}, thất bại {fail} ứng dụng.", fail == 0 ? "success" : "warn");
         }
         finally
         {
@@ -1716,7 +1728,8 @@ public partial class MainWindow : Window
         if (dev == null || _engine == null || !_engine.IsRunning) return;
         try
         {
-            await _engine.CallAsync("uninstall_app", new { udid = dev.Udid, bundleId = app.BundleId }, 60000);
+            if (!app.Deactivated && app.IsInstalledOnDevice != false)
+                await _engine.CallAsync("uninstall_app", new { udid = dev.Udid, bundleId = app.BundleId }, 60000);
             app.IsInstalledOnDevice = false;
             _installedOnDevice?.Remove(app.BundleId);
             AddLog("info", "ui", $"Đã gỡ {app.Name} khỏi iPhone.");
@@ -1732,8 +1745,9 @@ public partial class MainWindow : Window
     private void RemoveApp_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not LibraryApp app) return;
-        ShowConfirm($"Xoá {app.Name} khỏi thư viện?", "Ứng dụng trên iPhone (nếu có) sẽ không bị ảnh hưởng. Bạn sẽ cần chọn lại file IPA nếu muốn cài hoặc làm mới sau này.", "Xoá khỏi thư viện", () =>
+        ShowConfirm($"Xoá {app.Name} khỏi thư viện?", "Ứng dụng trên iPhone (nếu có) sẽ không bị ảnh hưởng. Bản sao lưu IPA trong thư viện cũng sẽ bị xoá — bạn sẽ cần chọn lại file IPA nếu muốn cài hoặc làm mới sau này.", "Xoá khỏi thư viện", () =>
         {
+            DeleteBackup(app);
             Library.Remove(app);
             Store.SaveLibrary(Library);
             UpdateLibraryDerived();
@@ -1769,6 +1783,7 @@ public partial class MainWindow : Window
         if (_engine == null || !_engine.IsRunning) return;
         var now = DateTime.Now;
         var due = Library.FirstOrDefault(a => !a.IsBusy
+            && !a.Deactivated
             && a.ExpiresAt != null
             && a.ExpiresAt.Value - now < TimeSpan.FromHours(24)
             && !string.IsNullOrEmpty(a.IpaPath) && File.Exists(a.IpaPath));

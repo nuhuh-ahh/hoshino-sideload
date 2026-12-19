@@ -13,9 +13,12 @@ struct HoshinoMobileApp: App {
                     if phase == .active {
                         // Pick up a bridge config pushed by the Windows app while we were in the background,
                         // and reconnect to refresh state.
+                        let beforeUrl = client.serverUrl
+                        let beforeToken = client.token
                         _ = client.loadConfigFromDocuments()
-                        if client.isConfigured {
-                            client.connect()
+                        let changed = beforeUrl != client.serverUrl || beforeToken != client.token
+                        if client.isConfigured && (changed || !client.connected) {
+                            client.connect(announce: false)
                         }
                     }
                 }

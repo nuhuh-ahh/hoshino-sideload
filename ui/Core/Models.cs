@@ -102,6 +102,7 @@ public sealed class LibraryApp : ObservableObject
     private DateTime? _installedAt;
     private DateTime? _expiresAt;
     private bool? _isInstalledOnDevice;
+    private bool _deactivated;
     private bool _isBusy;
     private double _progress;
     private string _busyText = "";
@@ -137,6 +138,26 @@ public sealed class LibraryApp : ObservableObject
         set { if (Set(ref _isInstalledOnDevice, value)) RefreshDerived(DateTime.Now); }
     }
 
+    /// <summary>Deactivated (SideStore-style): removed from the iPhone but kept in the library with an IPA backup so it can be activated again.</summary>
+    public bool Deactivated
+    {
+        get => _deactivated;
+        set
+        {
+            if (!Set(ref _deactivated, value)) return;
+            OnPropertyChanged(nameof(IsDeactivated));
+            OnPropertyChanged(nameof(ActiveVisibility));
+            OnPropertyChanged(nameof(DeactivatedVisibility));
+            OnPropertyChanged(nameof(PrimaryActionText));
+            RefreshDerived(DateTime.Now);
+        }
+    }
+
+    public bool IsDeactivated => _deactivated;
+    public Visibility ActiveVisibility => _deactivated ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility DeactivatedVisibility => _deactivated ? Visibility.Visible : Visibility.Collapsed;
+    public string PrimaryActionText => _deactivated ? "Bật lại" : "Làm mới";
+
     public bool IsBusy { get => _isBusy; set { if (Set(ref _isBusy, value)) { OnPropertyChanged(nameof(BusyVisibility)); OnPropertyChanged(nameof(CanAct)); } } }
     public double Progress { get => _progress; set => Set(ref _progress, value); }
     public string BusyText { get => _busyText; set => Set(ref _busyText, value); }
@@ -170,6 +191,16 @@ public sealed class LibraryApp : ObservableObject
 
     public void RefreshDerived(DateTime now)
     {
+        if (_deactivated)
+        {
+            ExpiryText = "Đã tắt";
+            ExpiryColor = "#F5B84A";
+            ExpiryBg = "#3A2E17";
+            ExpiryDetail = "Đã tắt · có bản sao lưu IPA để bật lại";
+            DeviceStatusText = "Đã tắt (không có trên máy)";
+            DeviceStatusColor = "#9AA3B7";
+            return;
+        }
         if (ExpiresAt is null)
         {
             ExpiryText = "Chưa cài";

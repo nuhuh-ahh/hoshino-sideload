@@ -35,6 +35,7 @@ public sealed class LibraryAppData
     public string ProfileName { get; set; } = "";
     public DateTime? InstalledAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
+    public bool Deactivated { get; set; }
 }
 
 public sealed class LibraryFile
@@ -105,6 +106,7 @@ public static class Store
                     ProfileName = a.ProfileName,
                     InstalledAt = a.InstalledAt,
                     ExpiresAt = a.ExpiresAt,
+                    Deactivated = a.Deactivated,
                 }).ToList(),
             };
             File.WriteAllText(LibraryPath, JsonSerializer.Serialize(file, Opts));
