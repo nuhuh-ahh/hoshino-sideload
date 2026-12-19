@@ -81,10 +81,10 @@ struct InstallView: View {
                     .foregroundColor(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    PillButton(title: "SideStore", icon: "arrow.down.circle", filled: false, compact: true, fullWidth: true, action: {
+                    PillButton(title: "SideStore", icon: "arrow.down.circle", filled: false, fullWidth: true, compact: true, action: {
                         Task { await client.quickInstall("sidestore") }
                     })
-                    PillButton(title: "LiveContainer", icon: "square.stack.3d.up", filled: false, compact: true, fullWidth: true, action: {
+                    PillButton(title: "LiveContainer", icon: "square.stack.3d.up", filled: false, fullWidth: true, compact: true, action: {
                         Task { await client.quickInstall("livecontainer_only") }
                     })
                 }
