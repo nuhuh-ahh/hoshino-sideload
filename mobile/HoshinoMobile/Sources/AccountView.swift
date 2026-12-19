@@ -75,10 +75,11 @@ struct AccountView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(Palette.text)
                 Text(client.localMode
-                     ? "Dùng Apple ID cá nhân (miễn phí cũng được). Mật khẩu chỉ dùng để đăng nhập với Apple ngay trên iPhone này, không được lưu lại."
+                     ? "Dùng Apple ID cá nhân (miễn phí cũng được). Mật khẩu chỉ dùng để đăng nhập với Apple ngay trên iPhone này, không được lưu lại. Sau lần đăng nhập đầu, Hoshino ghi nhớ phiên (giống SideStore) nên mở lại app không phải nhập lại — chỉ cần đăng nhập lại khi phiên Apple hết hạn hoặc bạn bấm Đăng xuất."
                      : "Dùng Apple ID cá nhân (miễn phí cũng được). Mật khẩu chỉ gửi tới máy tính để đăng nhập với Apple, không được lưu lại.")
                     .font(.system(size: 12.5))
                     .foregroundColor(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 GlassField(placeholder: "Email Apple ID", text: $email, keyboard: .emailAddress)
                 GlassField(placeholder: "Mật khẩu", text: $password, secure: true)
                 if let err = client.loginError {
@@ -113,22 +114,34 @@ struct AccountView: View {
 
     private func loggedInCard(_ acc: AccountState) -> some View {
         GlassCard(padding: 16) {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient(colors: [Palette.accent, Palette.accent2], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Text(acc.initial).font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(LinearGradient(colors: [Palette.accent, Palette.accent2], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        Text(acc.initial).font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+                    }
+                    .frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(acc.displayName).font(.system(size: 17, weight: .semibold)).foregroundColor(Palette.text)
+                        Text(acc.email ?? "").font(.system(size: 13)).foregroundColor(Palette.secondary)
+                        Text("Team " + (acc.teamId ?? "—") + (acc.teamName.map { " · " + $0 } ?? ""))
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Palette.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .frame(width: 52, height: 52)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(acc.displayName).font(.system(size: 17, weight: .semibold)).foregroundColor(Palette.text)
-                    Text(acc.email ?? "").font(.system(size: 13)).foregroundColor(Palette.secondary)
-                    Text("Team " + (acc.teamId ?? "—") + (acc.teamName.map { " · " + $0 } ?? ""))
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.shield.fill").font(.system(size: 11, weight: .semibold)).foregroundColor(Palette.mint)
+                    Text(client.localMode
+                         ? "Phiên được ghi nhớ trên iPhone — lần sau mở app tự đăng nhập lại."
+                         : "Phiên được ghi nhớ trên máy tính — lần sau mở app tự đăng nhập lại.")
                         .font(.system(size: 11.5))
-                        .foregroundColor(Palette.muted)
-                        .lineLimit(1)
+                        .foregroundColor(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
+                .padding(.top, 10)
             }
         }
     }

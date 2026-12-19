@@ -85,6 +85,7 @@ struct RootView: View {
             .environment(\.pageActive, sel)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .opacity(sel ? 1 : 0)
+            .scaleEffect(sel ? 1 : 0.972, anchor: .center)
             .offset(x: delta)
             .allowsHitTesting(sel)
             .accessibilityHidden(!sel)
@@ -96,7 +97,7 @@ struct RootView: View {
         if t == tab { return 0 }
         let cur: Int = Tab.allCases.firstIndex(of: tab) ?? 0
         let mine: Int = Tab.allCases.firstIndex(of: t) ?? 0
-        return mine < cur ? -26 : 26
+        return mine < cur ? -32 : 32
     }
 
     private var topFade: some View {
@@ -259,19 +260,21 @@ struct GlassTabBar: View {
             VStack(spacing: 3) {
                 Image(systemName: t.icon)
                     .font(.system(size: 17, weight: .semibold))
-                    .scaleEffect(isSel ? 1.06 : 1)
+                    .scaleEffect(isSel ? 1.08 : 1)
                     .symbolBounce(isSel)
                 Text(t.title)
                     .font(.system(size: 10, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                    .opacity(isSel ? 1 : 0.82)
+                    .opacity(isSel ? 1 : 0.80)
             }
             .foregroundColor(isSel ? Palette.text : Palette.secondary)
+            .scaleEffect(isSel ? 1 : 0.96)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .background(selectedPill(isSel: isSel))
             .contentShape(Rectangle())
+            .animation(Motion.snappy, value: isSel)
         }
         .buttonStyle(PressableStyle(scale: 0.92))
     }

@@ -2,6 +2,7 @@
 //! placement into apps' Documents folders through House Arrest / AFC.
 //! Logic mirrors iloader's pairing.rs (MIT, nab138).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -561,21 +562,67 @@ pub async fn mobile_provision(engine: &Arc<Engine>, params: Value) -> Result<Val
         ("hoshino-bridge.json".to_string(), config.into_bytes()),
     ];
     // First-run provisioning for the embedded on-device engine: carry over the
-    // storage dir (anisette state + signing cert/key) so the iPhone can sign
-    // without the PC afterwards.
+    // storage dir (anisette state, signing cert/key, saved Apple session) so the
+    // iPhone can sign without the PC afterwards.
     let mut carried = 0usize;
-    if let Ok(entries) = std::fs::read_dir(engine.storage_dir()) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
+    collect_dir_files(&engine.storage_dir(), "hoshino-core/storage", &mut files, &mut carried);
+
+    // Also carry the PC library (apps + expiry + icons), settings (anisette server,
+    // source URLs) and the IPA files themselves so the on-device library is not
+    // empty and refresh works without the PC.
+    let mut imported = 0usize;
+    if let Some(data_dir) = engine.data_dir.parent() {
+        for (name, dest) in [
+            ("library.json", "hoshino-core/pc-library.json"),
+            ("settings.json", "hoshino-core/pc-settings.json"),
+        ] {
+            if let Ok(bytes) = std::fs::read(data_dir.join(name)) {
+                files.push((dest.to_string(), bytes));
             }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if let Ok(bytes) = std::fs::read(&path) {
-                files.push((format!("hoshino-core/storage/{name}"), bytes));
-                carried += 1;
+        }
+        if let Ok(lib_bytes) = std::fs::read(data_dir.join("library.json")) {
+            if let Ok(lib) = serde_json::from_slice::<Value>(&lib_bytes) {
+                if let Some(apps) = lib.get("apps").and_then(|v| v.as_array()) {
+                    for a in apps {
+                        let bundle = a
+                            .get("bundleId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if bundle.is_empty() {
+                            continue;
+                        }
+                        let safe: String = bundle
+                            .chars()
+                            .map(|c| {
+                                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                                    c
+                                } else {
+                                    '_'
+                                }
+                            })
+                            .take(80)
+                            .collect();
+                        let backup = data_dir.join("backups").join(format!("{safe}.ipa"));
+                        let orig = a
+                            .get("ipaPath")
+                            .and_then(|v| v.as_str())
+                            .map(PathBuf::from);
+                        let src = if backup.is_file() {
+                            Some(backup)
+                        } else {
+                            orig.filter(|p| p.is_file())
+                        };
+                        let Some(src) = src else { continue };
+                        let size = std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
+                        if size == 0 || size > 120 * 1024 * 1024 {
+                            continue;
+                        }
+                        if let Ok(bytes) = std::fs::read(&src) {
+                            files.push((format!("hoshino-core/imported/{safe}.ipa"), bytes));
+                            imported += 1;
+                        }
+                    }
+                }
             }
         }
     }
@@ -584,12 +631,35 @@ pub async fn mobile_provision(engine: &Arc<Engine>, params: Value) -> Result<Val
         "info",
         &format!(
             "Đã gửi pairing file + cấu hình{} vào Hoshino Mobile ({bundle_id})",
-            if carried > 0 {
-                format!(" + {carried} tệp phiên đăng nhập")
+            if carried > 0 || imported > 0 {
+                format!(" + {carried} tệp phiên + {imported} IPA thư viện")
             } else {
                 String::new()
             }
         ),
     );
-    Ok(json!({ "bundleId": bundle_id, "ok": true, "storageFiles": carried }))
+    Ok(json!({ "bundleId": bundle_id, "ok": true, "storageFiles": carried, "importedIpas": imported }))
+}
+
+/// Adds every file under `root` (recursively) to `files` as `<prefix>/<relative path>`.
+fn collect_dir_files(
+    root: &Path,
+    prefix: &str,
+    files: &mut Vec<(String, Vec<u8>)>,
+    count: &mut usize,
+) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            collect_dir_files(&path, &format!("{prefix}/{name}"), files, count);
+        } else if path.is_file() {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            if let Ok(bytes) = std::fs::read(&path) {
+                files.push((format!("{prefix}/{name}"), bytes));
+                *count += 1;
+            }
+        }
+    }
 }

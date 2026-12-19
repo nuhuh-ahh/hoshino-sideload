@@ -5,6 +5,7 @@ struct AppsView: View {
     @State private var confirmApp: AppState?
     @State private var confirmAction: String = ""
     @State private var appeared = false
+    @State private var reloading = false
     @Environment(\.pageActive) private var pageActive
 
     private var apps: [AppState] { client.state?.apps ?? [] }
@@ -20,23 +21,38 @@ struct AppsView: View {
                                      ? "Vào tab Cài IPA để chọn file .ipa trên iPhone, hoặc thêm nguồn AltStore/SideStore ở tab Nguồn."
                                      : "Vào tab Nguồn để tải ứng dụng từ nguồn AltStore/SideStore, hoặc cài IPA từ máy tính trong tab Cài IPA.")
                         .staggered(appeared, index: 0)
+                        .rowTransition()
+                    if client.localMode {
+                        localEmptyActions
+                            .staggered(appeared, index: 1)
+                            .rowTransition()
+                    }
                 } else {
-                    ForEach(Array(apps.enumerated()), id: \.offset) { pair in
-                        AppRow(app: pair.element,
-                               onPrimary: { Task { await primaryAction(pair.element) } },
-                               onDeactivate: { askConfirm(pair.element, "deactivate") },
-                               onUninstall: { askConfirm(pair.element, "uninstall") },
-                               onRemove: { askConfirm(pair.element, "remove") })
-                            .staggered(appeared, index: pair.offset)
+                    ForEach(apps) { app in
+                        AppRow(app: app,
+                               localOnly: client.localMode,
+                               onPrimary: { Task { await primaryAction(app) } },
+                               onDeactivate: { askConfirm(app, "deactivate") },
+                               onUninstall: { askConfirm(app, "uninstall") },
+                               onRemove: { askConfirm(app, "remove") })
+                            .staggered(appeared, index: apps.firstIndex(where: { $0.id == app.id }) ?? 0)
+                            .rowTransition()
                     }
                 }
                 if client.state?.installing == true && client.state?.refreshingAll != true {
                     InstallProgressCard()
+                        .rowTransition()
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 132)
+            .animation(Motion.list, value: apps.map { $0.id })
+            .animation(Motion.snappy, value: apps.isEmpty)
+            .animation(Motion.spring, value: client.state?.installing == true)
+        }
+        .refreshable {
+            await doReload()
         }
         .confirmationDialog(dialogTitle, isPresented: Binding(get: { confirmApp != nil }, set: { if !$0 { confirmApp = nil } }), titleVisibility: .visible) {
             confirmButtons
@@ -53,17 +69,66 @@ struct AppsView: View {
         }
     }
 
+    private var localEmptyActions: some View {
+        GlassCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Chưa thấy ứng dụng nào", systemImage: "arrow.clockwise.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Palette.text)
+                Text("Bấm nút bên dưới để quét các ứng dụng đang có trên iPhone và đưa vào thư viện, hoặc kéo xuống để tải lại. Ứng dụng đã cài trước đó từ máy tính sẽ tự xuất hiện khi máy tính gửi cấu hình (kèm thư viện + IPA).")
+                    .font(.system(size: 12))
+                    .foregroundColor(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                PillButton(title: "Quét ứng dụng trên iPhone", icon: "arrow.clockwise", fullWidth: true, action: {
+                    Task { await doReload(all: true) }
+                })
+            }
+        }
+    }
+
+    private func doReload(all: Bool = false) async {
+        if reloading { return }
+        reloading = true
+        if client.localMode {
+            if all { await client.syncAllInstalledLocal() }
+            else { await client.reloadLocal() }
+        } else {
+            client.connect(announce: false)
+        }
+        reloading = false
+    }
+
     private var topBar: some View {
         HStack(spacing: 8) {
             PillButton(title: "Làm mới tất cả", icon: "arrow.triangle.2.circlepath", action: {
                 Task { await client.refreshAll() }
             })
-            if client.state?.refreshingAll == true || client.state?.installing == true {
+            reloadButton
+            if client.state?.refreshingAll == true || client.state?.installing == true || reloading {
                 ProgressView().tint(Palette.accent)
             }
             Spacer(minLength: 4)
             autoBadge
         }
+    }
+
+    private var reloadButton: some View {
+        Button {
+            Haptics.tap()
+            Task { await doReload() }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(Palette.text)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(.ultraThinMaterial))
+                .overlay(Circle().fill(LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.32), lineWidth: 1))
+                .rotationEffect(.degrees(reloading ? 360 : 0))
+                .animation(reloading ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: reloading)
+        }
+        .buttonStyle(PressableStyle(scale: 0.9))
+        .accessibilityLabel("Tải lại danh sách ứng dụng")
     }
 
     private var autoBadge: some View {
@@ -137,12 +202,20 @@ struct AppsView: View {
 
 struct AppRow: View {
     let app: AppState
+    var localOnly: Bool = false
     let onPrimary: () -> Void
     let onDeactivate: () -> Void
     let onUninstall: () -> Void
     let onRemove: () -> Void
 
     private var deactivated: Bool { app.deactivated == true }
+
+    /// On-device: an app imported from the phone list has no IPA to re-sign.
+    private var missingIpa: Bool {
+        guard localOnly, !deactivated else { return false }
+        let p = app.ipaPath ?? ""
+        return p.isEmpty || !FileManager.default.fileExists(atPath: p)
+    }
 
     var body: some View {
         GlassCard(padding: 14, radius: 26, tint: deactivated ? Palette.amber : nil) {
@@ -157,10 +230,15 @@ struct AppRow: View {
                 statusRow
                 if app.isBusy == true {
                     busyView
+                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                 } else {
                     actionRow
+                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                 }
             }
+            .animation(Motion.snappy, value: app.isBusy == true)
+            .animation(Motion.snappy, value: app.deactivated == true)
+            .animation(Motion.snappy, value: missingIpa)
         }
     }
 
@@ -252,6 +330,14 @@ struct AppRow: View {
         HStack(spacing: 8) {
             if deactivated {
                 PillButton(title: "Bật lại", icon: "play.fill", tint: Palette.amber, fullWidth: true, action: onPrimary)
+            } else if missingIpa {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill").foregroundColor(Palette.amber).font(.system(size: 12))
+                    Text("Thiếu file IPA gốc — không thể làm mới. Cài lại từ .ipa trong tab Cài IPA.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 PillButton(title: "Làm mới", icon: "arrow.triangle.2.circlepath", action: onPrimary)
                 PillButton(title: "Tắt", icon: "pause.fill", filled: false, action: onDeactivate)

@@ -209,15 +209,28 @@ final class BridgeClient: ObservableObject {
 
     /// Re-checks the tunnel / device info when the app returns to the foreground.
     func refreshLocal() async {
+        await reloadLocal()
+    }
+
+    /// Re-reads tunnel, device info, installed apps, account (restoring the saved
+    /// Apple session if needed) and sources, then republishes the UI state.
+    func reloadLocal() async {
         guard localMode else { return }
         let res = await LocalCore.shared.prepareOnDevice(startVpn: true)
         localOnDevice = (res?["active"] as? Bool) ?? false
         localVpnRunning = LocalCore.shared.vpnRunning
         if localDeviceUdid.isEmpty { localDeviceUdid = LocalCore.shared.deviceUdid }
         connected = localOnDevice
-        publishLocalState()
         await local.refreshDeviceInfo(udid: localDeviceUdid)
         publishLocalState()
+    }
+
+    /// Adds every app currently installed on the iPhone to the library.
+    func syncAllInstalledLocal() async {
+        guard localMode else { return }
+        let added = await local.syncInstalledToLibrary()
+        publishLocalState()
+        toast(added > 0 ? "Đã thêm \(added) ứng dụng đang có trên iPhone vào thư viện." : "Không có ứng dụng mới nào trên iPhone.", kind: added > 0 ? "success" : "info")
     }
 
     private func startLocalLoops() {
@@ -521,6 +534,11 @@ final class BridgeClient: ObservableObject {
                 loginBusy = false
                 loginError = nil
                 toast("Đăng nhập Apple ID thành công.", kind: "success")
+                publishLocalState()
+                // Populate the Apps tab right after login: installed apps, sideloaded
+                // apps not yet in the library, PC library/IPAs and source placeholders.
+                let udid = localDeviceUdid.isEmpty ? LocalCore.shared.deviceUdid : localDeviceUdid
+                await local.refreshDeviceInfo(udid: udid)
                 publishLocalState()
             } catch {
                 pendingTfa = nil

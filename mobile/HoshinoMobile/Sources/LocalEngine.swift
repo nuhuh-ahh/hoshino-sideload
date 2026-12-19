@@ -58,6 +58,9 @@ final class LocalEngine {
         var apps: [LApp] = []
         var sources: [LSource] = []
         var settings: LSettings = LSettings()
+        /// True once the PC settings / source URLs were applied, so changes made
+        /// on the iPhone are not overwritten by a stale pc-settings.json.
+        var pcSettingsApplied: Bool? = nil
     }
 
     static let anisettePresets: [(label: String, url: String)] = [
@@ -85,6 +88,7 @@ final class LocalEngine {
     var onToast: (@MainActor (String, String) -> Void)?
 
     private var loaded = false
+    private var pcSettingsApplied = false
     private var currentBundleId: String?
     private var lastEmitPhase = ""
     private var lastEmitValue = -1.0
@@ -138,16 +142,112 @@ final class LocalEngine {
         guard !loaded else { return }
         loaded = true
         ensureDirs()
-        guard let data = try? Data(contentsOf: stateFile),
-              let p = try? JSONDecoder().decode(Persisted.self, from: data) else { return }
-        apps = p.apps
-        sources = p.sources
-        settings = p.settings
+        if let data = try? Data(contentsOf: stateFile),
+           let p = try? JSONDecoder().decode(Persisted.self, from: data) {
+            apps = p.apps
+            sources = p.sources
+            settings = p.settings
+            pcSettingsApplied = p.pcSettingsApplied == true
+        }
+        // Seed / merge the library the PC pushed (first run or re-provision), so
+        // the Apps tab is populated right away and refresh works offline.
+        importFromPC()
+    }
+
+    /// Merges `pc-library.json`, `pc-settings.json` and `imported/*.ipa` pushed
+    /// by the PC into the on-device library. Idempotent: only new apps, newly
+    /// attached IPA files and (once) PC settings/sources are applied.
+    func importFromPC() {
+        let fm = FileManager.default
+        let libUrl = rootDir.appendingPathComponent("pc-library.json")
+        guard let data = try? Data(contentsOf: libUrl),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = root["apps"] as? [[String: Any]] else { return }
+        let importedDir = rootDir.appendingPathComponent("imported", isDirectory: true)
+        var changed = false
+        var addedApps = 0
+        for a in arr {
+            let bundleId = (a["bundleId"] as? String) ?? ""
+            if bundleId.isEmpty { continue }
+            let imported = importedDir.appendingPathComponent(safeName(bundleId) + ".ipa")
+            let hasIpa = fm.fileExists(atPath: imported.path) && fileSize(imported) > 0
+            if let i = apps.firstIndex(where: { $0.bundleId == bundleId }) {
+                // Already in the library: attach the IPA from the PC if we have none yet.
+                if hasIpa {
+                    let cur = apps[i].ipaPath ?? ""
+                    if cur.isEmpty || !fm.fileExists(atPath: cur) {
+                        apps[i].ipaPath = imported.path
+                        changed = true
+                    }
+                }
+                if let n = a["name"] as? String, !n.isEmpty, (apps[i].name ?? "").isEmpty {
+                    apps[i].name = n
+                    changed = true
+                }
+                if let icon = a["iconBase64"] as? String, !icon.isEmpty, (apps[i].iconBase64 ?? "").isEmpty {
+                    apps[i].iconBase64 = icon
+                    changed = true
+                }
+                if let exp = a["expiresAt"] as? String, !exp.isEmpty, (apps[i].expiresAt ?? "").isEmpty {
+                    apps[i].expiresAt = exp
+                    changed = true
+                }
+                continue
+            }
+            apps.append(LApp(
+                bundleId: bundleId,
+                originalBundleId: a["originalBundleId"] as? String,
+                name: a["name"] as? String,
+                version: a["version"] as? String,
+                ipaPath: hasIpa ? imported.path : nil,
+                color: (a["color"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? pickColor(bundleId),
+                iconBase64: a["iconBase64"] as? String,
+                profileName: a["profileName"] as? String,
+                installedAt: a["installedAt"] as? String,
+                expiresAt: a["expiresAt"] as? String,
+                isInstalledOnDevice: installedOnDevice.contains(bundleId),
+                deactivated: a["deactivated"] as? Bool ?? false,
+                isBusy: false,
+                progress: 0,
+                busyText: ""
+            ))
+            addedApps += 1
+            changed = true
+        }
+        // PC settings + source URLs are applied once; later edits on the iPhone win.
+        if !pcSettingsApplied,
+           let sdata = try? Data(contentsOf: rootDir.appendingPathComponent("pc-settings.json")),
+           let s = try? JSONSerialization.jsonObject(with: sdata) as? [String: Any] {
+            if let server = s["anisetteServer"] as? String, !server.isEmpty { settings.anisetteServer = server }
+            if let custom = s["customAnisette"] as? String { settings.customAnisette = custom }
+            if let useCustom = s["useCustomAnisette"] as? Bool { settings.useCustomAnisette = useCustom }
+            if let auto = s["autoRefresh"] as? Bool { settings.autoRefresh = auto }
+            if let urls = s["sourceUrls"] as? [String], !urls.isEmpty {
+                let existing = Set(sources.map { $0.url })
+                for u in urls where !existing.contains(u) {
+                    sources.append(LSource(url: u, name: nil, error: nil, apps: []))
+                }
+            }
+            pcSettingsApplied = true
+            changed = true
+        }
+        if changed {
+            save()
+            if addedApps > 0 {
+                onToast?("Đã nhập thư viện từ máy tính: \(addedApps) ứng dụng.", "info")
+            }
+        }
+    }
+
+    /// Sideloaded apps carry the 10-char team id as the last bundle-id component.
+    private func looksSideloaded(_ bundleId: String) -> Bool {
+        guard let last = bundleId.split(separator: ".").last else { return false }
+        return last.count == 10 && last.allSatisfy { ($0.isUppercase && $0.isLetter) || $0.isNumber }
     }
 
     func save() {
         ensureDirs()
-        let p = Persisted(apps: apps, sources: sources, settings: settings)
+        let p = Persisted(apps: apps, sources: sources, settings: settings, pcSettingsApplied: pcSettingsApplied)
         if let data = try? JSONEncoder().encode(p) {
             try? data.write(to: stateFile, options: .atomic)
         }
@@ -242,6 +342,8 @@ final class LocalEngine {
     // MARK: - Device / account
 
     func refreshDeviceInfo(udid: String) async {
+        // Pick up a library / IPA / settings pushed from the PC since last time.
+        importFromPC()
         if let res = try? await LocalCore.shared.call("list_devices"),
            let arr = res["devices"] as? [[String: Any]], let d = arr.first {
             let name = (d["name"] as? String) ?? "iPhone"
@@ -255,6 +357,10 @@ final class LocalEngine {
         }
         await refreshAccount()
         await refreshInstalledList(udid: udid)
+        // First load after provisioning: fetch sources that only have a URL so far.
+        if sources.contains(where: { $0.apps.isEmpty && $0.error == nil && $0.name == nil }) {
+            await refreshSources()
+        }
     }
 
     func refreshAccount() async {
@@ -278,6 +384,76 @@ final class LocalEngine {
         for i in apps.indices where apps[i].deactivated != true {
             apps[i].isInstalledOnDevice = ids.contains(apps[i].bundleId)
         }
+        // Sideloaded apps that are on the iPhone but not in the library yet are added
+        // automatically, so the Apps tab is never mysteriously empty.
+        var added = 0
+        for d in arr {
+            guard let bid = d["bundleId"] as? String, looksSideloaded(bid) else { continue }
+            if apps.contains(where: { $0.bundleId == bid }) { continue }
+            apps.append(LApp(
+                bundleId: bid,
+                originalBundleId: nil,
+                name: (d["name"] as? String) ?? bid,
+                version: (d["version"] as? String) ?? "",
+                ipaPath: nil,
+                color: pickColor(bid),
+                iconBase64: nil,
+                profileName: nil,
+                installedAt: nil,
+                expiresAt: nil,
+                isInstalledOnDevice: true,
+                deactivated: false,
+                isBusy: false,
+                progress: 0,
+                busyText: ""
+            ))
+            added += 1
+        }
+        if added > 0 {
+            save()
+            onChange?()
+        }
+    }
+
+    /// Adds apps installed on the iPhone (not yet in the library) to the library.
+    @discardableResult
+    func syncInstalledToLibrary() async -> Int {
+        let udid = LocalCore.shared.deviceUdid
+        guard !udid.isEmpty,
+              let res = try? await LocalCore.shared.call("list_installed_apps", ["udid": udid]),
+              let arr = res["apps"] as? [[String: Any]] else { return 0 }
+        var added = 0
+        for d in arr {
+            guard let bid = d["bundleId"] as? String, !bid.isEmpty else { continue }
+            if let i = apps.firstIndex(where: { $0.bundleId == bid }) {
+                if apps[i].isInstalledOnDevice != true { apps[i].isInstalledOnDevice = true }
+                continue
+            }
+            apps.append(LApp(
+                bundleId: bid,
+                originalBundleId: nil,
+                name: (d["name"] as? String) ?? bid,
+                version: (d["version"] as? String) ?? "",
+                ipaPath: nil,
+                color: pickColor(bid),
+                iconBase64: nil,
+                profileName: nil,
+                installedAt: nil,
+                expiresAt: nil,
+                isInstalledOnDevice: true,
+                deactivated: false,
+                isBusy: false,
+                progress: 0,
+                busyText: ""
+            ))
+            added += 1
+        }
+        installedOnDevice = Set(arr.compactMap { $0["bundleId"] as? String })
+        if added > 0 {
+            save()
+            onChange?()
+        }
+        return added
     }
 
     func login(email: String, password: String, anisetteUrl: String, teamId: String?) async throws {

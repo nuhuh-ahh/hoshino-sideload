@@ -367,14 +367,76 @@ async fn login(engine: Arc<Engine>, params: Value) -> Result<Value, EErr> {
     res
 }
 
-async fn login_inner(
-    engine: &Arc<Engine>,
+// ---------------------------------------------------------------- saved Apple session (SPD)
+
+fn session_meta_path(engine: &Engine) -> PathBuf {
+    engine.storage_dir().join("session.json")
+}
+
+fn session_spd_path(engine: &Engine) -> PathBuf {
+    engine.storage_dir().join("session.plist")
+}
+
+pub(crate) fn has_saved_session(engine: &Engine) -> bool {
+    session_meta_path(engine).is_file() && session_spd_path(engine).is_file()
+}
+
+pub(crate) fn clear_saved_session(engine: &Engine) {
+    let _ = std::fs::remove_file(session_meta_path(engine));
+    let _ = std::fs::remove_file(session_spd_path(engine));
+}
+
+fn save_session_files(
+    engine: &Engine,
     email: &str,
-    password: &str,
     anisette_url: &str,
-    team_id: Option<String>,
-) -> Result<Value, EErr> {
-    let provider = RemoteV3AnisetteProvider::default_provider()
+    first_name: Option<&str>,
+    last_name: Option<&str>,
+    team_id: &str,
+    spd: &plist::Dictionary,
+) -> Result<(), EErr> {
+    let dir = engine.storage_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| EErr::new("filesystem", format!("Không tạo được thư mục phiên: {e}")))?;
+    let meta = json!({
+        "email": email,
+        "anisetteUrl": anisette_url,
+        "firstName": first_name,
+        "lastName": last_name,
+        "teamId": team_id,
+        "savedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    });
+    std::fs::write(
+        session_meta_path(engine),
+        serde_json::to_vec_pretty(&meta).unwrap_or_default(),
+    )
+    .map_err(|e| EErr::new("filesystem", format!("Không lưu được phiên đăng nhập: {e}")))?;
+    let mut buf: Vec<u8> = Vec::new();
+    plist::to_writer_xml(&mut buf, &plist::Value::Dictionary(spd.clone()))
+        .map_err(|e| EErr::new("filesystem", format!("Không mã hoá được phiên đăng nhập: {e}")))?;
+    std::fs::write(session_spd_path(engine), buf)
+        .map_err(|e| EErr::new("filesystem", format!("Không lưu được phiên đăng nhập: {e}")))?;
+    Ok(())
+}
+
+/// Remembers a new team choice in the saved session so the next launch restores it.
+fn update_saved_team(engine: &Engine, team_id: &str) {
+    let path = session_meta_path(engine);
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    let Ok(mut meta) = serde_json::from_slice::<Value>(&bytes) else { return };
+    if let Some(obj) = meta.as_object_mut() {
+        obj.insert("teamId".to_string(), json!(team_id));
+        if let Ok(out) = serde_json::to_vec_pretty(&meta) {
+            let _ = std::fs::write(&path, out);
+        }
+    }
+}
+
+fn make_anisette_provider(
+    engine: &Arc<Engine>,
+    anisette_url: &str,
+) -> Result<RemoteV3AnisetteProvider, EErr> {
+    Ok(RemoteV3AnisetteProvider::default_provider()
         .map_err(proto::classify)?
         .set_serial_number("0".to_string())
         .set_storage(make_storage(engine)?)
@@ -384,29 +446,22 @@ async fn login_inner(
                     .to_string(),
             user_agent: "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0".to_string(),
         }))
-        .set_url(anisette_url);
+        .set_url(anisette_url))
+}
 
-    let tfa = move |params: TwoFactorCallbackParams| async move {
-        // Register the reply channel BEFORE announcing the prompt, otherwise a fast
-        // UI reply could arrive before the sender exists.
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        {
-            *state::tf_tx().lock().unwrap() = Some(tx);
-        }
-        proto::emit(json!({ "event": "two_factor", "params": params }));
-        match tokio::time::timeout(Duration::from_secs(300), rx).await {
-            Ok(Ok(resp)) => Ok(resp),
-            _ => Ok(TwoFactorCallbackResponse::Abort),
-        }
-    };
-
-    let mut account = AppleAccount::builder(email)
-        .anisette_provider(provider)
-        .login(password, tfa)
-        .await
-        .map_err(proto::classify)?;
-
+/// Builds the developer session + sideloader from an authenticated AppleAccount,
+/// picks the team, optionally persists the SPD so the next launch can restore
+/// the session without the password / 2FA (like SideStore).
+async fn build_session(
+    engine: &Arc<Engine>,
+    mut account: AppleAccount,
+    email: String,
+    anisette_url: String,
+    preferred_team: Option<String>,
+    persist: bool,
+) -> Result<Session, EErr> {
     let name = account.get_name().ok();
+    let spd_snapshot = account.spd.clone();
     let dev_session = DeveloperSession::from_account(&mut account)
         .await
         .map_err(proto::classify)?;
@@ -439,7 +494,7 @@ async fn login_inner(
     let mut sideloader: state::MySideloader =
         SideloaderBuilder::<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>::new(
             dev_session,
-            email.to_string(),
+            email.clone(),
         )
         .machine_name("Hoshino Sideload".to_string())
         .storage(make_storage(engine)?)
@@ -460,7 +515,7 @@ async fn login_inner(
             "Tài khoản Apple ID này không có team phát triển nào. Hãy dùng Apple ID thường (tài khoản miễn phí cũng được).",
         ));
     }
-    let team = team_id
+    let team = preferred_team
         .and_then(|id| teams.iter().find(|t| t.team_id == id).cloned())
         .unwrap_or_else(|| teams[0].clone());
 
@@ -469,15 +524,110 @@ async fn login_inner(
         None => (None, None),
     };
 
-    let session = Session {
+    if persist {
+        if let Some(spd) = spd_snapshot.as_ref() {
+            save_session_files(
+                engine,
+                &email,
+                &anisette_url,
+                first_name.as_deref(),
+                last_name.as_deref(),
+                &team.team_id,
+                spd,
+            )?;
+        }
+    }
+
+    Ok(Session {
         sideloader,
-        email: email.to_string(),
+        email,
         first_name,
         last_name,
         teams,
         team,
-        anisette_url: anisette_url.to_string(),
+        anisette_url,
+    })
+}
+
+/// Restores a previously saved session (no password, no 2FA). Used automatically
+/// by `account_info` when the engine has no in-memory session yet.
+async fn restore_session(engine: &Arc<Engine>) -> Result<Session, EErr> {
+    let meta_bytes = std::fs::read(session_meta_path(engine)).map_err(|_| {
+        EErr::new("not_logged_in", "Không có phiên đăng nhập đã lưu.")
+    })?;
+    let meta: Value = serde_json::from_slice(&meta_bytes)
+        .map_err(|e| EErr::new("auth", format!("Phiên đăng nhập đã lưu bị hỏng: {e}")))?;
+    let email = meta
+        .get("email")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if email.is_empty() {
+        return Err(EErr::new("auth", "Phiên đăng nhập đã lưu thiếu email."));
+    }
+    let anisette_url = meta
+        .get("anisetteUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://ani.sidestore.io")
+        .to_string();
+    let team_id = meta
+        .get("teamId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let spd_bytes = std::fs::read(session_spd_path(engine))
+        .map_err(|e| EErr::new("auth", format!("Không đọc được phiên đăng nhập: {e}")))?;
+    let spd: plist::Dictionary = plist::from_bytes(&spd_bytes)
+        .map_err(|e| EErr::new("auth", format!("Phiên đăng nhập không hợp lệ: {e}")))?;
+
+    let provider = make_anisette_provider(engine, &anisette_url)?;
+    let mut account = AppleAccount::builder(&email)
+        .anisette_provider(provider)
+        .build()
+        .await
+        .map_err(proto::classify)?;
+    account.spd = Some(spd);
+    build_session(engine, account, email, anisette_url, team_id, false).await
+}
+
+async fn login_inner(
+    engine: &Arc<Engine>,
+    email: &str,
+    password: &str,
+    anisette_url: &str,
+    team_id: Option<String>,
+) -> Result<Value, EErr> {
+    let provider = make_anisette_provider(engine, anisette_url)?;
+
+    let tfa = move |params: TwoFactorCallbackParams| async move {
+        // Register the reply channel BEFORE announcing the prompt, otherwise a fast
+        // UI reply could arrive before the sender exists.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        {
+            *state::tf_tx().lock().unwrap() = Some(tx);
+        }
+        proto::emit(json!({ "event": "two_factor", "params": params }));
+        match tokio::time::timeout(Duration::from_secs(300), rx).await {
+            Ok(Ok(resp)) => Ok(resp),
+            _ => Ok(TwoFactorCallbackResponse::Abort),
+        }
     };
+
+    let account = AppleAccount::builder(email)
+        .anisette_provider(provider)
+        .login(password, tfa)
+        .await
+        .map_err(proto::classify)?;
+
+    let session = build_session(
+        engine,
+        account,
+        email.to_string(),
+        anisette_url.to_string(),
+        team_id,
+        true,
+    )
+    .await?;
     let result = session_json(&session);
     proto::emit_log(
         "info",
@@ -533,6 +683,7 @@ async fn select_team(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr>
         .cloned()
         .ok_or_else(|| EErr::new("misc", format!("Không tìm thấy team {team_id} trong tài khoản.")))?;
     session.team = team.clone();
+    update_saved_team(engine, &team.team_id);
     proto::emit_log(
         "info",
         &format!(
@@ -677,15 +828,42 @@ async fn export_cert_p12(engine: &Arc<Engine>, params: Value) -> Result<Value, E
 
 async fn logout(engine: &Arc<Engine>) -> Result<Value, EErr> {
     *engine.sideloader.lock().await = None;
+    clear_saved_session(engine);
     Ok(json!({ "ok": true }))
 }
 
 async fn account_info(engine: &Arc<Engine>) -> Result<Value, EErr> {
-    let guard = engine.sideloader.lock().await;
-    match guard.as_ref() {
-        Some(s) => Ok(session_json(s)),
-        None => Ok(json!({ "loggedIn": false })),
+    let mut guard = engine.sideloader.lock().await;
+    if let Some(s) = guard.as_ref() {
+        return Ok(session_json(s));
     }
+    // No in-memory session yet (fresh app launch): try the saved session so the
+    // user stays signed in without password / 2FA.
+    if has_saved_session(engine) {
+        match restore_session(engine).await {
+            Ok(session) => {
+                let value = session_json(&session);
+                proto::emit_log(
+                    "info",
+                    &format!(
+                        "Đã khôi phục phiên đăng nhập: {} — team {} ({})",
+                        session.email,
+                        session.team.name.clone().unwrap_or_default(),
+                        session.team.team_id
+                    ),
+                );
+                *guard = Some(session);
+                return Ok(value);
+            }
+            Err(e) => {
+                proto::emit_log(
+                    "warn",
+                    &format!("Không khôi phục được phiên đăng nhập cũ: {}", e.message),
+                );
+            }
+        }
+    }
+    Ok(json!({ "loggedIn": false }))
 }
 
 fn reset_anisette(engine: &Arc<Engine>) -> Result<Value, EErr> {
@@ -695,6 +873,7 @@ fn reset_anisette(engine: &Arc<Engine>) -> Result<Value, EErr> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => return Err(EErr::new("filesystem", format!("Không xoá được trạng thái anisette: {e}"))),
     };
+    clear_saved_session(engine);
     Ok(json!({ "deleted": deleted }))
 }
 

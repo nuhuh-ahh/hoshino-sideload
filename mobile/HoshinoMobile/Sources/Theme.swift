@@ -32,12 +32,16 @@ enum Palette {
 /// Motion curves shared by every animated element (spring physics like recent iOS glass).
 enum Motion {
     /// Tab / page transitions: quick, almost critically damped, no wobble.
-    static let page = Animation.spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.12)
-    static let spring = Animation.spring(response: 0.40, dampingFraction: 0.80, blendDuration: 0.15)
-    static let snappy = Animation.spring(response: 0.26, dampingFraction: 0.78, blendDuration: 0.08)
-    static let bouncy = Animation.spring(response: 0.44, dampingFraction: 0.66, blendDuration: 0.18)
-    static let gentle = Animation.spring(response: 0.60, dampingFraction: 0.90)
-    static let drift = Animation.easeInOut(duration: 14).repeatForever(autoreverses: true)
+    static let page = Animation.spring(response: 0.34, dampingFraction: 0.90, blendDuration: 0.10)
+    static let spring = Animation.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0.12)
+    static let snappy = Animation.spring(response: 0.24, dampingFraction: 0.80, blendDuration: 0.06)
+    static let bouncy = Animation.spring(response: 0.42, dampingFraction: 0.70, blendDuration: 0.16)
+    static let gentle = Animation.spring(response: 0.55, dampingFraction: 0.92)
+    /// List inserts / removals / reorders: smooth, no overshoot.
+    static let list = Animation.spring(response: 0.42, dampingFraction: 0.86, blendDuration: 0.12)
+    /// Progress bars: quick follow, no lag.
+    static let progress = Animation.spring(response: 0.30, dampingFraction: 0.92)
+    static let drift = Animation.easeInOut(duration: 18).repeatForever(autoreverses: true)
 }
 
 enum Haptics {
@@ -76,12 +80,26 @@ extension View {
         }
     }
 
-    /// Staggered entrance used by lists.
+    /// Staggered entrance used by lists: a soft rise + tiny scale-up, capped
+    /// delay so long lists never feel slow.
     func staggered(_ appeared: Bool, index: Int) -> some View {
         self
             .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 14)
-            .animation(Motion.spring.delay(Double(min(index, 9)) * 0.04), value: appeared)
+            .offset(y: appeared ? 0 : 18)
+            .scaleEffect(appeared ? 1 : 0.97, anchor: .top)
+            .animation(Motion.list.delay(Double(min(index, 10)) * 0.035), value: appeared)
+    }
+
+    /// Entrance transition for rows inserted/removed from an animated list.
+    func rowTransition() -> some View {
+        self.transition(
+            .asymmetric(
+                insertion: .opacity
+                    .combined(with: .scale(scale: 0.96, anchor: .top))
+                    .combined(with: .move(edge: .top)),
+                removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
+            )
+        )
     }
 }
 
@@ -432,7 +450,7 @@ struct GlassProgressBar: View {
             }
         }
         .frame(height: height)
-        .animation(Motion.gentle, value: value)
+        .animation(Motion.progress, value: value)
     }
 }
 

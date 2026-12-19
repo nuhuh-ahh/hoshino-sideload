@@ -194,6 +194,13 @@ struct InstallDoneInfo {
 
 func parseIsoDate(_ s: String?) -> Date? {
     guard let s = s, s.count >= 19 else { return nil }
+    // Full ISO-8601 with timezone offset (e.g. PC library.json: "2026-12-19T10:00:00+07:00").
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime]
+    if let d = iso.date(from: s) { return d }
+    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let d = iso.date(from: s) { return d }
+    // Fallback: naive "yyyy-MM-ddTHH:mm:ss" treated as UTC (engine timestamps).
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
     f.timeZone = TimeZone(identifier: "UTC")
