@@ -87,22 +87,25 @@ Vì máy Windows không biên dịch được Swift/iOS, IPA được build trê
 
 Workflow thứ hai **"Build Hoshino Sideload (Windows)"** build engine Rust + UI .NET 10 và upload `dist/` (dùng khi không muốn build trên máy).
 
-### Chế độ trên iPhone — không cần máy tính, không cần LiveContainer/SideStore (v1.3)
+### Chế độ trên iPhone — không cần máy tính, không cần LiveContainer/SideStore (v1.3, hoàn thiện ở v1.4)
 
 Từ v1.3, Hoshino Mobile **nhúng thẳng lõi ký Rust** (chính crate `hoshino-engine` của bản Windows, biên dịch thành static lib `libhoshino_engine.a` cho `aarch64-apple-ios` ngay trong workflow iOS). Trên iPhone app tự làm mọi thứ:
 
 - **Đăng nhập Apple ID + 2FA + Anisette**, chọn team, tạo **App ID / chứng chỉ / profile** tự động khi cài (bạn không phải quản lý App ID).
+- **Ghi nhớ phiên đăng nhập (v1.4, giống SideStore)**: sau lần đăng nhập đầu, engine lưu SPD (`session.plist`) + thông tin phiên (`session.json`, kèm team đang chọn) vào `Documents/hoshino-core/storage/`. Mở lại app, `account_info` tự khôi phục phiên (`DeveloperSession::from_account` → xin lại token `xcode.auth` bằng anisette đã lưu) — không phải nhập lại mật khẩu / 2FA. Chỉ đăng nhập lại khi phiên Apple hết hạn, bấm Đăng xuất hoặc Đặt lại Anisette.
 - **Cài IPA**: tab **Cài IPA** → *Chọn file .ipa & cài* (Files). App ký bằng Apple ID rồi cài thẳng lên chính iPhone. Không có khái niệm "cài không cần Apple ID" kiểu LiveContainer nữa — mọi app đều được ký bằng Apple ID của bạn.
 - **Thư viện**: làm mới, làm mới tất cả, tắt/bật lại (giữ bản sao lưu IPA trong `Documents/hoshino-core/backups/`), gỡ khỏi máy, xoá khỏi thư viện, **tự động làm mới** khi app đang mở và còn dưới 24 giờ.
+- **Thư viện không còn trống sau khi đăng nhập (v1.4)**: khi máy tính gửi cấu hình, `mobile_provision` gửi kèm `library.json` → `hoshino-core/pc-library.json`, `settings.json` → `hoshino-core/pc-settings.json` và **các file IPA trong `backups/` (hoặc `ipaPath`)** → `hoshino-core/imported/<bundleId>.ipa`. App gộp thư viện này vào `local-state.json` (giữ IPA để làm mới không cần máy tính), tự thêm các app đã sideload đang có trên iPhone (bundle id có hậu tố team 10 ký tự) và tự tải các nguồn chỉ có URL. Nút **Tải lại** (góc phải tab Ứng dụng) + **kéo xuống để làm mới** quét lại thiết bị/tài khoản; thẻ "Chưa thấy ứng dụng nào" có nút **Quét ứng dụng trên iPhone** (thêm mọi app đang cài vào thư viện).
 - **Nguồn AltStore/SideStore**: tải JSON + tải IPA + cài ngay trên iPhone.
-- **Cấu hình lưu trên máy** (`Documents/hoshino-core/local-state.json`): thư viện, nguồn, cài đặt, phiên anisette/chứng chỉ (`hoshino-core/storage`).
+- **Cấu hình lưu trên máy** (`Documents/hoshino-core/local-state.json`): thư viện, nguồn, cài đặt, phiên anisette/chứng chỉ/phiên Apple (`hoshino-core/storage`).
+- **Animation (v1.4)**: spring mượt hơn (không wobble), chuyển tab có chiều sâu (trượt ngang + scale nhẹ), danh sách ứng dụng có hiệu ứng xuất hiện theo nhịp + transition khi thêm/xoá, thanh tiến trình bám sát tiến độ, nút làm mới xoay khi tải.
 
 **Lần đầu vẫn cần máy tính một lần** (để lấy pairing file — iOS không cho app tự tạo):
 
 1. Trên máy tính: cài Hoshino Mobile bằng Hoshino Sideload (như trước), mở app trên iPhone một lần.
-2. Trên máy tính: **Pairing file → Gửi pairing + cấu hình cho Hoshino Mobile**. Engine gửi `PairingFile.plist`, `ALTPairingFile.mobiledevicepairing`, `hoshino-bridge.json` **và toàn bộ thư mục `engine/storage`** (anisette + chứng chỉ/khoá riêng) vào `Documents/hoshino-core/storage/` của app.
+2. Trên máy tính: **Pairing file → Gửi pairing + cấu hình cho Hoshino Mobile**. Engine gửi `PairingFile.plist`, `ALTPairingFile.mobiledevicepairing`, `hoshino-bridge.json`, **toàn bộ thư mục `engine/storage`** (anisette + chứng chỉ/khoá riêng + phiên Apple đã lưu), **`library.json` + `settings.json` + các IPA trong thư viện** vào `Documents/hoshino-core/` của app.
 3. Trên iPhone: **Cài đặt → Chế độ trên iPhone → nhập cấu hình VPN loopback** (nút *Sao chép cấu hình* / *Lưu / mở bằng app VPN*): cài một app WireGuard (WireGuard, LocalDevVPN…) rồi dán/tạo tunnel từ `hoshino-vpn.conf` (`Address 10.7.0.10/24`, `AllowedIPs 10.7.0.1/32`, `Endpoint 127.0.0.1:51820`) và bật tunnel. Hoshino Mobile đã mở sẵn bộ nhận WireGuard loopback (boringtun) tại `127.0.0.1:51820` — tunnel này chỉ đi trong máy, không ra mạng ngoài.
-4. Bấm **Kiểm tra lại kết nối** — khi dòng "Tunnel tới thiết bị hoạt động" chuyển xanh, app đã sẵn sàng. Từ đây có thể tắt máy tính; các lần sau mở app là chạy (đăng nhập Apple ID lại trong app mỗi lần mở vì phiên Apple nằm trong bộ nhớ; anisette/chứng chỉ đã lưu sẵn).
+4. Bấm **Kiểm tra lại kết nối** — khi dòng "Tunnel tới thiết bị hoạt động" chuyển xanh, app đã sẵn sàng. Từ đây có thể tắt máy tính; các lần sau mở app là chạy, phiên Apple tự khôi phục. Nếu trước đó đã đăng nhập trên máy tính và bấm *Gửi pairing + cấu hình* sau khi đăng nhập, app cũng nhận luôn phiên đó; nếu chưa có, chỉ cần đăng nhập một lần trên iPhone.
 
 Cách hoạt động: `engine/src/ondevice.rs` thay usbmuxd bằng `idevice::provider::TcpProvider` trỏ tới `10.7.0.1` (chính iPhone qua tunnel), `engine/src/ffi.rs` mở C ABI `hoshino_core_init` / `hoshino_core_call` (cùng giao thức JSON-lines), `LocalCore.swift` + `LocalEngine.swift` trong app gọi vào đó. Trong app không còn thẻ LiveContainer/SideStore (phần Hoshino LC bên dưới vẫn giữ cho ai muốn dùng bản fork riêng).
 
