@@ -1,0 +1,86 @@
+Hoshino Sideload self-test — 2026-12-19 10:06:40
+engine : C:\Users\Aikiyo Fuuka\WorkBuddy AI\2026-12-18-15-11-47\HoshinoSideload\dist\hoshino-engine.exe
+mock   : True
+dataDir: C:\Users\Aikiyo Fuuka\AppData\Local\Temp\HoshinoSideload-selftest
+------------------------------------------------------------------------
+PASS  mock device detected  — devices=1
+PASS  device page shows name  — iPhone của Aikiyo
+PASS  device page shows model + iOS  — iPhone 14 Pro Max / iOS 26.2
+PASS  sidebar device pill updated  — iPhone của Aikiyo
+PASS  empty library state visible
+PASS  login form visible
+PASS  anisette presets include SideStore + StikStore
+PASS  anisette check reports ok  — ✓ ani3.stikstore.app hoạt động (HTTP 200, 160 ms).
+PASS  2FA dialog appears
+PASS  wrong 2FA code shows error  — Mã xác thực không đúng. Vui lòng thử lại.
+PASS  login completes after 2FA  — aikiyo@test.dev
+PASS  overlay hidden after login
+PASS  logged-in panel visible
+PASS  sidebar shows account email  — aikiyo@test.dev
+PASS  header account shows name  — Aikiyo Fuuka
+PASS  ipa inspected  — com.example.demo-app
+PASS  install button enabled
+PASS  install completes  — library=1
+PASS  install success banner  — Cài đặt thành công!
+PASS  installed expiry ~7 days ahead
+PASS  library row visible
+PASS  device status marks installed  — Đang có trên máy
+PASS  refresh extends expiry  — 03:06:17 -> 03:06:21
+PASS  max certs dialog appears
+PASS  max certs list populated  — 3
+PASS  install continues after revoking certs  — library=2
+PASS  refresh all completes
+PASS  confirm dialog shows
+PASS  uninstall updates device status  — Không thấy trên máy
+PASS  quick SideStore install (mock)  — Demo App, maxcerts-tool, SideStore
+PASS  certs loaded  — certs=2
+PASS  revoke confirm shows
+PASS  app ids loaded  — appIds=3
+PASS  app ids quota text  — 3 / 10 App ID đã dùng
+PASS  logs collected  — logs=27
+PASS  device battery shown  — 82%
+PASS  logout confirm shows
+PASS  logout completes
+PASS  bridge: running with token + url  — http://192.168.1.15:8765
+PASS  bridge: /api/ping ok without token  — {"app":"HoshinoSideload","version":"1.1.0","mock":true,"time":"10:06:30"}
+PASS  bridge: /api/state rejects missing token  — 401
+PASS  bridge: /api/state rejects wrong token  — 401
+PASS  bridge: /api/state returns device + settings  — status=200
+PASS  bridge: /api/login accepted  — 200
+PASS  bridge: two_factor event delivered via long-poll  — {"params":{"lastError":null,"numbers":[{"id":1,"lastTwoDigits":"23","numberWithDialCode":"+84 ••• ••• 123","pushMode":"sms"}],"selectedNumberId":null,"sms":false,"unknown":false},"seq":106,"type":"two_factor"}
+PASS  bridge: /api/2fa accepted  — 200
+PASS  bridge: login_done event ok  — {"ok":true,"seq":107,"type":"login_done"}
+PASS  bridge: state shows logged in with 2 teams
+PASS  ui: logged in via bridge reflected in sidebar  — mobile@test.dev
+PASS  ui: team combo populated with 2 teams  — items=2
+PASS  bridge: /api/team switches team  — HOSHINO999
+PASS  ui: team combo switches back to first team  — ABCDE12345
+PASS  bridge: unknown team rejected  — 400
+PASS  sources: add local source  — sources=1 rows=2
+PASS  sources: app icon downloaded
+PASS  sources: install app from source  — library=4
+PASS  bridge: duplicate source rejected  — {"error":"Nguồn này đã có trong danh sách."}
+PASS  bridge: /api/sources/install downloads + installs  — status=200 library=5
+PASS  bridge: /api/sources/remove  — sources=0
+PASS  pairing: status lists 3 apps  — apps=3
+PASS  pairing: summary mentions RPPairing  — Thiết bị: iPhone của Aikiyo · iOS 26.2 · RPPairing (iOS 17.4+) · RPPairing chưa tạo. Tìm thấy 3 ứng dụng nhận pairing file.
+PASS  pairing: place for all apps
+PASS  pairing: generate
+PASS  pairing: provision Hoshino Mobile
+PASS  pairing: auto-place toggle persists
+PASS  mobile: install HoshinoMobile.ipa  — library=6
+PASS  bridge: /api/refresh extends expiry  — 03:06:25 -> 03:06:39
+PASS  bridge: /api/settings applies  — False ani.iloader.app
+PASS  bridge: /api/check_anisette ok  — {"clientInfo":"<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>","latencyMs":160,"ok":true,"status":200,"url":"ani3.stikstore.app","userAgent":"akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"}
+PASS  bridge: /api/pairing/place ok  — {"hasRppairing":true,"iosVersion":"26.2","placed":[{"bundleId":"com.SideStore.SideStore.ABCDE12345","name":"SideStore","
+PASS  bridge: /api/pairing status ok  — status=200
+PASS  bridge: /api/uninstall ok  — 200
+PASS  bridge: /api/logout logs out
+PASS  bridge: state reflects logout
+PASS  settings: run-in-background toggle persists
+PASS  selftest: tray skipped in test mode
+PASS  no WPF binding errors
+PASS  no dispatcher exceptions  — count=0
+PASS  no crash log entries
+------------------------------------------------------------------------
+RESULT: ALL PASS (79 checks)

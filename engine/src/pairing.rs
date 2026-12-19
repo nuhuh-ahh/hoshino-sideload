@@ -1,0 +1,492 @@
+//! Pairing file generation (lockdown + RPPairing for iOS 17.4+) and automatic
+//! placement into apps' Documents folders through House Arrest / AFC.
+//! Logic mirrors iloader's pairing.rs (MIT, nab138).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use idevice::afc::opcode::AfcFopenMode;
+use idevice::house_arrest::HouseArrestClient;
+use idevice::installation_proxy::InstallationProxyClient;
+use idevice::lockdown::LockdownClient;
+use idevice::provider::UsbmuxdProvider;
+use idevice::remote_pairing::{RemotePairingLockdownService, RpPairingFile};
+use idevice::usbmuxd::UsbmuxdConnection;
+use idevice::IdeviceService;
+use serde_json::{json, Value};
+
+use crate::handlers::provider_for;
+use crate::proto::{self, EErr};
+use crate::state::Engine;
+
+pub struct PairingApp {
+    pub name: &'static str,
+    /// Lower-case substrings matched against the installed bundle id.
+    pub hints: &'static [&'static str],
+    /// Semicolon-separated paths relative to the app's Documents folder.
+    pub paths: &'static str,
+}
+
+pub const PAIRING_APPS: &[PairingApp] = &[
+    PairingApp {
+        name: "SideStore",
+        hints: &["com.sidestore.sidestore"],
+        paths: "ALTPairingFile.mobiledevicepairing;PairingFile_RemoteRP.plist;PairingFile_Lockdown.plist",
+    },
+    PairingApp {
+        name: "LiveContainer",
+        hints: &["com.kdt.livecontainer"],
+        paths: "SideStore/Documents/ALTPairingFile.mobiledevicepairing",
+    },
+    PairingApp {
+        name: "StikDebug",
+        hints: &["com.stik.stikdebug"],
+        paths: "pairingFile.plist",
+    },
+    PairingApp {
+        name: "StikStore",
+        hints: &["app.stik.store"],
+        paths: "pairingFile.plist",
+    },
+    PairingApp {
+        name: "Feather",
+        hints: &["com.feather"],
+        paths: "pairingFile.plist",
+    },
+    PairingApp {
+        name: "Protokolle",
+        hints: &["protokolle"],
+        paths: "pairingFile.plist",
+    },
+    PairingApp {
+        name: "Hoshino Mobile",
+        hints: &["com.hoshino.mobile"],
+        paths: "PairingFile.plist;ALTPairingFile.mobiledevicepairing",
+    },
+];
+
+pub fn parse_ios_version(v: &str) -> (u32, u32) {
+    let mut parts = v.split('.');
+    let major = parts
+        .next()
+        .map(|s| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .map(|s| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    (major, minor)
+}
+
+pub fn match_pairing_app(bundle_id: &str, name: &str) -> Option<&'static PairingApp> {
+    let lower = bundle_id.to_lowercase();
+    PAIRING_APPS.iter().find(|app| {
+        app.hints.iter().any(|h| lower.contains(h)) || app.name.eq_ignore_ascii_case(name)
+    })
+}
+
+fn split_paths(paths: &'static str) -> Vec<&'static str> {
+    paths
+        .split(';')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+async fn list_user_apps(provider: &UsbmuxdProvider) -> Result<Vec<(String, String)>, EErr> {
+    let mut client = InstallationProxyClient::connect(provider)
+        .await
+        .map_err(|e| EErr::new("device_coms", e.to_string()))?;
+    let apps = client
+        .get_apps(Some("User"), None)
+        .await
+        .map_err(|e| EErr::new("device_coms", e.to_string()))?;
+    let mut out = Vec::new();
+    for (bundle_id, val) in apps {
+        let Some(d) = val.as_dictionary() else { continue };
+        let get = |k: &str| {
+            d.get(k)
+                .and_then(|v| v.as_string())
+                .map(|s| s.to_string())
+        };
+        let name = get("CFBundleDisplayName")
+            .or_else(|| get("CFBundleName"))
+            .unwrap_or_else(|| bundle_id.clone());
+        out.push((bundle_id, name));
+    }
+    Ok(out)
+}
+
+async fn device_ios_version(provider: &UsbmuxdProvider) -> String {
+    let Ok(mut lc) = LockdownClient::connect(provider).await else {
+        return String::new();
+    };
+    lc.get_value(Some("ProductVersion"), None)
+        .await
+        .ok()
+        .and_then(|v| v.as_string().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+async fn host_label(engine: &Engine, udid: &str) -> String {
+    let path = engine.data_dir.join(format!("host_label_{udid}"));
+    if let Ok(s) = std::fs::read_to_string(&path) {
+        let t = s.trim().to_string();
+        if !t.is_empty() {
+            return t;
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u32)
+        .unwrap_or(0);
+    let mixed = std::process::id()
+        .wrapping_mul(2654435761)
+        .wrapping_add(nanos.wrapping_mul(2246822519));
+    let label = format!("hoshino-{:06x}", mixed & 0xffffff);
+    let _ = std::fs::create_dir_all(&engine.data_dir);
+    let _ = std::fs::write(&path, &label);
+    label
+}
+
+/// Build the pairing file bytes: lockdown pairing record (+ merged RPPairing on iOS 17.4+).
+pub async fn generate_pairing_bytes(
+    engine: &Engine,
+    udid: &str,
+) -> Result<(Vec<u8>, bool, String), EErr> {
+    let mut usbmuxd = UsbmuxdConnection::default()
+        .await
+        .map_err(|e| EErr::new("usbmuxd", format!("Không kết nối được usbmuxd: {e}")))?;
+    let provider = provider_for(udid).await?;
+    let ios = device_ios_version(&provider).await;
+
+    // 1. Lockdown pairing record + session (also enables Wi-Fi debugging like iloader).
+    let mut pairing_file = usbmuxd.get_pair_record(udid).await.map_err(|e| {
+        EErr::new(
+            "trust",
+            format!("Không lấy được pairing record — hãy mở khoá iPhone và bấm \"Tin cậy\" trên máy tính. ({e})"),
+        )
+    })?;
+    pairing_file.udid = Some(udid.to_string());
+    let mut lc = LockdownClient::connect(&provider)
+        .await
+        .map_err(|e| EErr::new("device_coms", e.to_string()))?;
+    lc.start_session(&pairing_file).await.map_err(|e| {
+        EErr::new(
+            "trust",
+            format!("Không mở được lockdown session (thiết bị chưa tin cậy?): {e}"),
+        )
+    })?;
+    let is_tv = lc
+        .get_value(Some("ProductType"), None)
+        .await
+        .ok()
+        .and_then(|v| v.as_string().map(|s| s.to_string()))
+        .map(|p| p.starts_with("AppleTV"))
+        .unwrap_or(false);
+    if !is_tv {
+        if let Err(e) = lc
+            .set_value(
+                "EnableWifiDebugging",
+                true.into(),
+                Some("com.apple.mobile.wireless_lockdown"),
+            )
+            .await
+        {
+            proto::emit_log("warn", &format!("Không bật được Wi-Fi debugging: {e}"));
+        }
+    }
+    let lockdown_bytes = pairing_file
+        .serialize()
+        .map_err(|e| EErr::new("misc", format!("Không serialize được pairing file: {e}")))?;
+    let lockdown_plist =
+        plist::Value::from_reader_xml(std::io::Cursor::new(&lockdown_bytes))
+            .map_err(|e| EErr::new("misc", format!("Pairing plist không hợp lệ: {e}")))?;
+
+    let (major, minor) = parse_ios_version(&ios);
+    if ios.is_empty() || (major, minor) < (17, 4) {
+        let dict = lockdown_plist.as_dictionary().cloned().unwrap_or_default();
+        let mut buf = Vec::new();
+        plist::to_writer_xml(&mut buf, &plist::Value::Dictionary(dict))
+            .map_err(|e| EErr::new("misc", e.to_string()))?;
+        return Ok((buf, false, ios));
+    }
+
+    // 2. RPPairing (iOS 17.4+), cached per device in the engine data dir.
+    let cache_path = engine.data_dir.join(format!("rppairing_{udid}.plist"));
+    let rp_bytes = match std::fs::read(&cache_path) {
+        Ok(b) if plist::Value::from_reader_xml(std::io::Cursor::new(&b)).is_ok() => b,
+        _ => {
+            let label = host_label(engine, udid).await;
+            proto::emit_log("info", &format!("Đang tạo RPPairing (host {label})…"));
+            let bytes = tokio::time::timeout(Duration::from_secs(30), async {
+                let service = RemotePairingLockdownService::connect(&provider)
+                    .await
+                    .map_err(|e| EErr::new("trust", format!("Không kết nối được remote pairing: {e}")))?;
+                let mut client = service
+                    .into_client(&label)
+                    .map_err(|e| EErr::new("trust", format!("Remote pairing: {e}")))?;
+                let mut rp = RpPairingFile::generate(&label);
+                client
+                    .connect(&mut rp, async || "000000".to_string())
+                    .await
+                    .map_err(|e| EErr::new("trust", format!("RPPairing thất bại: {e}")))?;
+                Ok::<Vec<u8>, EErr>(rp.to_bytes())
+            })
+            .await
+            .map_err(|_| EErr::new("timeout", "Hết thời gian tạo RPPairing (30 giây). Hãy thử lại."))??;
+            let _ = std::fs::create_dir_all(&engine.data_dir);
+            let _ = std::fs::write(&cache_path, &bytes);
+            bytes
+        }
+    };
+    let rp_plist = plist::Value::from_reader_xml(std::io::Cursor::new(&rp_bytes))
+        .map_err(|e| EErr::new("misc", format!("RPPairing không hợp lệ: {e}")))?;
+    let mut merged = lockdown_plist.as_dictionary().cloned().unwrap_or_default();
+    if let Some(d) = rp_plist.as_dictionary() {
+        for (k, v) in d {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    let mut buf = Vec::new();
+    plist::to_writer_xml(&mut buf, &plist::Value::Dictionary(merged))
+        .map_err(|e| EErr::new("misc", e.to_string()))?;
+    Ok((buf, true, ios))
+}
+
+async fn write_to_app(
+    provider: &UsbmuxdProvider,
+    bundle_id: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<(), EErr> {
+    let house = HouseArrestClient::connect(provider)
+        .await
+        .map_err(|e| EErr::new("house_arrest", format!("Không kết nối được House Arrest: {e}")))?;
+    let mut afc = house.vend_documents(bundle_id).await.map_err(|e| {
+        EErr::new(
+            "house_arrest",
+            format!("Không truy cập được Documents của {bundle_id} (hãy mở ứng dụng trên iPhone ít nhất một lần): {e}"),
+        )
+    })?;
+    for (path, bytes) in files {
+        let parent = match path.rsplit_once('/') {
+            Some((p, _)) => format!("/Documents/{p}"),
+            None => "/Documents".to_string(),
+        };
+        let _ = afc.mk_dir(parent).await;
+        let full = format!("/Documents/{path}");
+        let mut fh = afc
+            .open(full.clone(), AfcFopenMode::Wr)
+            .await
+            .map_err(|e| EErr::new("house_arrest", format!("Không mở được {full}: {e}")))?;
+        fh.write_entire(bytes)
+            .await
+            .map_err(|e| EErr::new("house_arrest", format!("Không ghi được {full}: {e}")))?;
+        fh.close()
+            .await
+            .map_err(|e| EErr::new("house_arrest", e.to_string()))?;
+    }
+    Ok(())
+}
+
+async fn check_placed(provider: &UsbmuxdProvider, bundle_id: &str, paths: &[&str]) -> Option<bool> {
+    let house = HouseArrestClient::connect(provider).await.ok()?;
+    let mut afc = house.vend_documents(bundle_id).await.ok()?;
+    let first = paths.first().copied().unwrap_or("pairingFile.plist");
+    Some(afc.get_file_info(format!("/Documents/{first}")).await.is_ok())
+}
+
+fn udid_from(params: &Value) -> Result<String, EErr> {
+    let udid = params
+        .get("udid")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if udid.is_empty() {
+        return Err(EErr::new("no_device", "Chưa chọn thiết bị."));
+    }
+    Ok(udid)
+}
+
+pub async fn status(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
+    let udid = udid_from(&params)?;
+    let provider = provider_for(&udid).await?;
+    let ios = device_ios_version(&provider).await;
+    let apps = list_user_apps(&provider).await?;
+    let mut items = Vec::new();
+    for (bundle_id, name) in &apps {
+        if let Some(pa) = match_pairing_app(bundle_id, name) {
+            let paths = split_paths(pa.paths);
+            let placed = check_placed(&provider, bundle_id, &paths).await;
+            items.push(json!({
+                "name": pa.name,
+                "bundleId": bundle_id,
+                "paths": pa.paths,
+                "placed": placed,
+                "isMobile": pa.name == "Hoshino Mobile",
+            }));
+        }
+    }
+    let (major, minor) = parse_ios_version(&ios);
+    let cache_path = engine.data_dir.join(format!("rppairing_{udid}.plist"));
+    Ok(json!({
+        "udid": udid,
+        "iosVersion": ios,
+        "supportsRppairing": !ios.is_empty() && (major, minor) >= (17, 4),
+        "cachedRppairing": cache_path.exists(),
+        "apps": items,
+    }))
+}
+
+pub async fn generate(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
+    let udid = udid_from(&params)?;
+    let (bytes, has_rp, ios) = generate_pairing_bytes(engine, &udid).await?;
+    let _ = std::fs::create_dir_all(&engine.data_dir);
+    let path = engine.data_dir.join(format!("pairing_{udid}.plist"));
+    std::fs::write(&path, &bytes).map_err(|e| EErr::new("filesystem", e.to_string()))?;
+    proto::emit_log(
+        "info",
+        &format!(
+            "Đã tạo pairing file: {} bytes, iOS {ios}{}",
+            bytes.len(),
+            if has_rp { ", có RPPairing" } else { "" }
+        ),
+    );
+    Ok(json!({
+        "size": bytes.len(),
+        "hasRppairing": has_rp,
+        "iosVersion": ios,
+        "path": path.to_string_lossy(),
+    }))
+}
+
+pub async fn place(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
+    let udid = udid_from(&params)?;
+    let only: Option<Vec<String>> = params.get("bundleIds").and_then(|v| v.as_array()).map(|a| {
+        a.iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect()
+    });
+    let (bytes, has_rp, ios) = generate_pairing_bytes(engine, &udid).await?;
+    let provider = provider_for(&udid).await?;
+    let apps = list_user_apps(&provider).await?;
+
+    let mut targets: Vec<(String, &'static str, &'static str)> = Vec::new();
+    for (bundle_id, name) in apps {
+        if let Some(pa) = match_pairing_app(&bundle_id, &name) {
+            if let Some(filter) = &only {
+                if !filter.contains(&bundle_id) {
+                    continue;
+                }
+            }
+            targets.push((bundle_id, pa.name, pa.paths));
+        }
+    }
+    if targets.is_empty() {
+        return Ok(json!({
+            "placed": [],
+            "size": bytes.len(),
+            "hasRppairing": has_rp,
+            "iosVersion": ios,
+            "message": "Không tìm thấy ứng dụng nào cần pairing file trên thiết bị.",
+        }));
+    }
+
+    let mut results = Vec::new();
+    for (bundle_id, name, paths) in &targets {
+        let files: Vec<(String, Vec<u8>)> = split_paths(paths)
+            .into_iter()
+            .map(|p| (p.to_string(), bytes.clone()))
+            .collect();
+        match write_to_app(&provider, bundle_id, &files).await {
+            Ok(()) => {
+                proto::emit_log(
+                    "info",
+                    &format!("Đã đặt pairing file cho {name} ({bundle_id})"),
+                );
+                results.push(json!({ "bundleId": bundle_id, "name": name, "ok": true }));
+            }
+            Err(e) => {
+                proto::emit_log(
+                    "warn",
+                    &format!("Không đặt được pairing cho {name}: {}", e.message),
+                );
+                results.push(json!({ "bundleId": bundle_id, "name": name, "ok": false, "error": e.message }));
+            }
+        }
+    }
+    Ok(json!({
+        "placed": results,
+        "size": bytes.len(),
+        "hasRppairing": has_rp,
+        "iosVersion": ios,
+    }))
+}
+
+pub async fn export(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
+    let udid = udid_from(&params)?;
+    let dest = params
+        .get("dest")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if dest.is_empty() {
+        return Err(EErr::new("filesystem", "Thiếu đường dẫn lưu pairing file."));
+    }
+    let (bytes, has_rp, _ios) = generate_pairing_bytes(engine, &udid).await?;
+    if let Some(parent) = std::path::Path::new(&dest).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&dest, &bytes)
+        .map_err(|e| EErr::new("filesystem", format!("Không ghi được pairing file: {e}")))?;
+    proto::emit_log("info", &format!("Đã xuất pairing file ra {dest}"));
+    Ok(json!({ "path": dest, "size": bytes.len(), "hasRppairing": has_rp }))
+}
+
+/// Push the pairing file and the bridge config into the Hoshino Mobile app.
+pub async fn mobile_provision(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
+    let udid = udid_from(&params)?;
+    let url = params
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let token = params
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let provider = provider_for(&udid).await?;
+    let apps = list_user_apps(&provider).await?;
+    let Some((bundle_id, _)) = apps.into_iter().find(|(b, n)| {
+        match_pairing_app(b, n)
+            .map(|a| a.name == "Hoshino Mobile")
+            .unwrap_or(false)
+    }) else {
+        return Err(EErr::new(
+            "not_installed",
+            "Ứng dụng Hoshino Mobile chưa được cài trên iPhone. Hãy cài mobile/HoshinoMobile.ipa trước (mục Cài đặt IPA).",
+        ));
+    };
+
+    let (bytes, _has_rp, _ios) = generate_pairing_bytes(engine, &udid).await?;
+    let config = json!({
+        "url": url,
+        "token": token,
+        "updatedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    })
+    .to_string();
+    let files: Vec<(String, Vec<u8>)> = vec![
+        ("PairingFile.plist".to_string(), bytes.clone()),
+        ("ALTPairingFile.mobiledevicepairing".to_string(), bytes),
+        ("hoshino-bridge.json".to_string(), config.into_bytes()),
+    ];
+    write_to_app(&provider, &bundle_id, &files).await?;
+    proto::emit_log(
+        "info",
+        &format!("Đã gửi pairing file + cấu hình máy chủ vào Hoshino Mobile ({bundle_id})"),
+    );
+    Ok(json!({ "bundleId": bundle_id, "ok": true }))
+}

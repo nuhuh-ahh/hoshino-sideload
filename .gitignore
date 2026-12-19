@@ -1,0 +1,23 @@
+# Rust build output
+engine/target/
+
+# .NET build output
+ui/bin/
+ui/obj/
+
+# Published binaries (built by CI / publish step, not stored in git)
+dist/*.exe
+dist/*.pdb
+dist/mobile/*.ipa
+
+# Local test output
+test-output/stdout*.txt
+test-output/engine-tmp/
+test-output/real-probe/
+
+# OS / editor junk
+Thumbs.db
+.DS_Store
+*.user
+.vs/
+.idea/

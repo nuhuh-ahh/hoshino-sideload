@@ -1,0 +1,66 @@
+name: Build Hoshino Sideload (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+    paths:
+      - "engine/**"
+      - "ui/**"
+      - ".github/workflows/build-windows.yml"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build engine
+        working-directory: engine
+        run: cargo build --release
+
+      - name: Publish UI (single-file)
+        run: dotnet publish ui/HoshinoSideload.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o dist
+
+      - name: Copy engine into dist
+        shell: pwsh
+        run: |
+          Copy-Item engine\target\release\hoshino-engine.exe dist\hoshino-engine.exe -Force
+          if (Test-Path mobile\HoshinoMobile.ipa) {
+            New-Item -ItemType Directory -Force -Path dist\mobile | Out-Null
+            Copy-Item mobile\HoshinoMobile.ipa dist\mobile\HoshinoMobile.ipa -Force
+          }
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload Windows bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: HoshinoSideload-win64
+          path: dist/**
+          if-no-files-found: error
+
+      - name: Attach to GitHub release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/HoshinoSideload.exe
+            dist/hoshino-engine.exe
+          generate_release_notes: true
