@@ -997,6 +997,10 @@ public partial class MainWindow : Window
 
     // ============================================================ 2FA dialog
 
+    /// Bumped every time the 2FA dialog is (re)shown so a late engine response
+    /// cannot wipe an error that a newer two_factor event already displayed.
+    private int _tfaSeq;
+
     private void OnTwoFactorRequested(JsonElement root)
     {
         var data = new Dictionary<string, object?>();
@@ -1007,6 +1011,7 @@ public partial class MainWindow : Window
 
     private void ShowTfa(JsonElement root)
     {
+        _tfaSeq++;
         var p = root.TryGetProperty("params", out var pp) ? pp : default;
         var sms = p.ValueKind == JsonValueKind.Object && Bool(p, "sms");
         var unknown = p.ValueKind == JsonValueKind.Object && Bool(p, "unknown");
@@ -1104,7 +1109,9 @@ public partial class MainWindow : Window
                 "send_sms" => new { action, numberId = numberId ?? 1u },
                 _ => new { action },
             };
+            var seq = _tfaSeq;
             await _engine.CallAsync("two_factor_response", payload, 15000);
+            if (_tfaSeq != seq) return; // a newer two_factor event (e.g. wrong code error) already refreshed the dialog
             if (action == "submit_code")
             {
                 TfaError.Visibility = Visibility.Collapsed;

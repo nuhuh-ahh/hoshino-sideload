@@ -10,11 +10,14 @@ và **làm mới (refresh)** ứng dụng chỉ bằng một cú bấm.
 - **Hoshino Mobile:** app iPhone (SwiftUI, giao diện Liquid Glass) trong `mobile/` — điều khiển Hoshino Sideload trên máy tính qua Wi-Fi (HTTP bridge cổng 8765); IPA build bằng GitHub Actions (`.github/workflows/build-ios.yml`), sau đó ký & cài bằng chính app này.
 - **Bản 1.1:** thêm Nguồn ứng dụng (AltStore/SideStore JSON), tự đặt pairing file (lockdown + RPPairing cho iOS 17.4+) vào SideStore / LiveContainer / StikDebug / Hoshino Mobile, chọn nhiều team, chạy nền + tự khởi động cùng Windows, HTTP bridge cho Hoshino Mobile.
 - **Bản 1.2:** **Tắt / Bật lại ứng dụng kiểu SideStore** (deactivate: gỡ khỏi iPhone nhưng giữ bản sao lưu IPA trong thư viện; activate: ký lại & cài lại từ bản sao lưu), **tự làm mới chính Hoshino Mobile** (thẻ trong Cài đặt của app), giao diện Hoshino Mobile gọn theo màn hình iPhone XS 375×812, chuyển động kiểu iOS 27 (spring, matched geometry tab bar, staggered, haptics), Liquid Glass đậm hơn (sheen, glow, focus ring, progress gradient), **gửi chứng chỉ ký (.p12) cho LiveContainer** để LiveContainer ký & cài IPA ngay trên iPhone (engine + PC v1.3, Hoshino Mobile `mobile-v1.1.1`).
+- **Bản 1.4:** khi gửi chứng chỉ cho LiveContainer, PC gửi kèm `hoshino-bridge.json` (địa chỉ + mã kết nối) để app tự cấu hình; sửa race hộp thoại 2FA (mã sai không còn bị mất thông báo lỗi).
+- **Hoshino LC (v2):** bản **LiveContainer + SideStore** fork riêng (`nuhuh-ahh/LiveContainer`) có thêm **tab Hoshino** — bảng điều khiển Liquid Glass nối tới Hoshino Sideload trên PC qua Wi-Fi và **nhập chứng chỉ ký vào LiveContainer bằng một chạm** (PC xuất `.p12` → tab kiểm tra team → ghi thẳng vào `LCCertificateData`, không cần chọn tệp hay gõ mật khẩu). Build bằng `.github/workflows/build-hoshino-lc.yml`.
 
 ## Tải về (bản build sẵn)
 
-- **Hoshino Mobile IPA** (unsigned, arm64, iOS 16+): [Release `mobile-v1.1.1`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.1.1/HoshinoMobile.ipa) (bản cũ: [`mobile-v1.1.0`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.1.0/HoshinoMobile.ipa), [`mobile-v1.0.0`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.0.0/HoshinoMobile.ipa)) — đồng thời có sẵn ở `dist/mobile/HoshinoMobile.ipa` trong repo local.
-- **Hoshino Sideload cho Windows** (v1.3): [Release `v1.3`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.3) (bản cũ: [`v1.2`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.2), [`v1.1`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.1)) — tải `HoshinoSideload.exe` + `hoshino-engine.exe`, đặt cùng thư mục rồi chạy.
+- **Hoshino Mobile IPA** (unsigned, arm64, iOS 16+): [Release `mobile-v1.2.0`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.2.0/HoshinoMobile.ipa) — chuyển tab mượt hơn (giữ trang sống, trượt ngang nhẹ + crossfade, spring tới hạn), Liquid Glass đậm hơn (specular, viền kép, glow). Bản cũ: [`mobile-v1.1.1`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.1.1/HoshinoMobile.ipa), [`mobile-v1.1.0`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.1.0/HoshinoMobile.ipa), [`mobile-v1.0.0`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/download/mobile-v1.0.0/HoshinoMobile.ipa) — đồng thời có sẵn ở `dist/mobile/HoshinoMobile.ipa` trong repo local.
+- **Hoshino LC IPA** (unsigned, arm64 — LiveContainer + SideStore + tab Hoshino): [Release `lc-v1.0.0`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/lc-v1.0.0) — `LiveContainer.ipa` (LiveContainer + tab Hoshino) và `LiveContainer+SideStore.ipa` (kèm SideStore nhúng sẵn). Ký & cài bằng Hoshino Sideload với **đúng Apple ID** bạn dùng để gửi chứng chỉ.
+- **Hoshino Sideload cho Windows** (v1.4): [Release `v1.4`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.4) (bản cũ: [`v1.3`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.3), [`v1.2`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.2), [`v1.1`](https://github.com/nuhuh-ahh/hoshino-sideload/releases/tag/v1.1)) — tải `HoshinoSideload.exe` + `hoshino-engine.exe`, đặt cùng thư mục rồi chạy.
 
 ## Ảnh chụp
 
@@ -113,10 +116,28 @@ Hoshino Mobile hiện là companion: ký, cài, làm mới đều do engine trê
 >
 > Phần "cài IPA không cần Apple ID + nhiều phiên bản" dùng **LiveContainer** (app cài kèm, có nút cài/mở trong tab Cài IPA) — LiveContainer tự cài IPA trong app, nhân bản (clone) nhiều phiên bản và có cài đặt riêng; việc viết lại toàn bộ LiveContainer từ đầu là không khả thi trên môi trường này nên app tích hợp sẵn LiveContainer thay vì làm lại.
 
+### Hoshino LC — LiveContainer + SideStore + tab Hoshino (v2)
+
+`mobile/lc-overlay/` là phần bổ sung cho fork **`nuhuh-ahh/LiveContainer`** (nhánh `main`, đồng bộ từ upstream LiveContainer/LiveContainer 3.8.0):
+
+- `Hoshino/HoshiTheme.swift`, `HoshiModels.swift`, `HoshiBridge.swift` — dùng lại đúng bộ giao diện Liquid Glass + motion + `BridgeClient` của Hoshino Mobile (đổi tên hàm ngày/tháng để không đụng code LiveContainer).
+- `Hoshino/HoshiRootView.swift` — **tab Hoshino** (tab thứ 5 trong LiveContainer): đầu trang + trạng thái kết nối, thẻ kết nối (địa chỉ + mã, tự đọc `Documents/hoshino-bridge.json` do PC gửi), thẻ **Chứng chỉ ký LiveContainer**, thẻ thiết bị / Apple ID / *Làm mới tất cả*, danh sách ứng dụng trong thư viện PC (làm mới / bật lại app đang tắt), thanh tiến trình cài và toast.
+- `patch_lctab.py` — thêm `case hoshino` vào `LCTabIdentifier` và tab `HoshiRootView()` vào `LCTabView` (chạy lại nhiều lần không đổi gì).
+
+Cách dùng:
+
+1. Trên PC: cài **Hoshino LC** (IPA ở release `lc-v1.0.0`) bằng Hoshino Sideload — dùng đúng Apple ID sẽ dùng cho chứng chỉ. Mở app một lần.
+2. Trên PC: **Pairing file → Gửi chứng chỉ ký cho LiveContainer** (hoặc trong Hoshino Mobile / tab Hoshino của Hoshino LC bấm *Nhận chứng chỉ từ PC*). PC ghi `hoshino-cert.p12`, `hoshino-cert-pass.txt` và `hoshino-bridge.json` vào `Documents` của LiveContainer.
+3. Trên iPhone: mở Hoshino LC → tab **Hoshino** → app tự đọc cấu hình và kết nối máy tính → bấm **Nhận chứng chỉ từ PC**: tab đọc `hoshino-cert.p12`, kiểm tra team trùng team đã ký LiveContainer (`LCUtils.getCertTeamId` ↔ `LCSharedUtils.teamIdentifier()`), rồi ghi `LCCertificateData` / `LCCertificatePassword` / `LCCertificateUpdateDate` đúng như *Settings → Import Certificate* của LiveContainer. Sau đó cài IPA trong tab **Apps** của LiveContainer là ký được ngay (không cần chọn tệp, không gõ mật khẩu).
+4. Trong tab Hoshino cũng xem được thiết bị, Apple ID, làm mới tất cả hoặc từng app trong thư viện PC.
+
+> Bản `LiveContainer+SideStore.ipa` nhúng sẵn SideStore (nightly) — dùng cho hướng on-device refresh/đăng nhập khi có VPN profile + pairing file (Hoshino Sideload đã đặt sẵn pairing file cho LiveContainer). Bản tích hợp này là **AGPL-3.0** theo giấy phép của LiveContainer/SideStore.
+
 ### GitHub Actions — các file
 
 - `.github/workflows/build-ios.yml` — build IPA không ký (macos-15, XcodeGen, xcodebuild, zip, artifact + release).
 - `.github/workflows/build-windows.yml` — build engine + UI Windows (windows-latest, Rust + .NET 10, artifact + release).
+- `.github/workflows/build-hoshino-lc.yml` — build **Hoshino LC** (macos-26 vì LiveContainer cần SDK iOS 26): checkout fork LiveContainer, copy overlay vào `LiveContainerSwiftUI/Hoshino/`, chạy `patch_lctab.py`, `xcodebuild archive`, đóng gói `LiveContainer.ipa` + `LiveContainer+SideStore.ipa`, artifact `HoshinoLC-unsigned-ipa` + release khi push tag `lc-v*`.
 
 ## Giới hạn của Apple ID miễn phí (Apple quy định, không phải của app)
 
@@ -158,8 +179,9 @@ HoshinoSideload/
 │                            Selftest.cs, SelftestFeatures.cs, Core/, Themes/)
 ├─ mobile/                   App iPhone SwiftUI Liquid Glass (project.yml, HoshinoMobile/Sources,
 │                            Resources/Info.plist, Assets.xcassets, tools/make_icon.py, README.md)
+│  └─ lc-overlay/            Overlay cho fork LiveContainer: Hoshino/*.swift (tab Hoshino) + patch_lctab.py
 ├─ tests/                    engine_protocol_test.py (mock + real), pairing_probe.py, login_probe.py
-├─ .github/workflows/        build-ios.yml (IPA), build-windows.yml
+├─ .github/workflows/        build-ios.yml (IPA), build-windows.yml, build-hoshino-lc.yml (Hoshino LC)
 ├─ renders/                  26 ảnh chụp các màn hình do --selftest xuất ra
 ├─ test-output/              selftest.log của lần chạy bản dist
 └─ README.md
@@ -233,7 +255,8 @@ Kết quả lần chạy cuối (bản `dist` v1.2, 19/12/2026):
 | Hết App ID / "Not enough available app IDs" | Xoá App ID không dùng ở mục App ID hoặc đợi hạn 7 ngày. |
 | App báo "Đã hết hạn" | Bấm **Làm mới** (cần file IPA gốc còn trên máy); nếu mất file, xoá khỏi thư viện và cài lại từ IPA. |
 | Muốn tạm gỡ app nhưng giữ để cài lại sau | Bấm **Tắt** cạnh app (hoặc trong Hoshino Mobile: ⋯ → *Tắt (giữ bản sao lưu)*) — app bị gỡ khỏi iPhone, IPA được lưu trong `backups/`; bấm **Bật lại** để ký & cài lại (không cần file IPA gốc). |
-| Muốn LiveContainer cài IPA bằng chứng chỉ của mình | Máy tính: **Pairing file → Gửi chứng chỉ ký cho LiveContainer**; iPhone: LiveContainer → **Settings → Import Certificate** → `hoshino-cert.p12`, nhập mật khẩu (đã copy sẵn). Chứng chỉ phải cùng team đã ký LiveContainer. |
+| Muốn LiveContainer cài IPA bằng chứng chỉ của mình | **Hoshino LC:** tab **Hoshino → Nhận chứng chỉ từ PC** (một chạm, tự kiểm tra team). **LiveContainer thường:** Máy tính: **Pairing file → Gửi chứng chỉ ký cho LiveContainer**; iPhone: LiveContainer → **Settings → Import Certificate** → `hoshino-cert.p12`, nhập mật khẩu (đã copy sẵn). Chứng chỉ phải cùng team đã ký LiveContainer. |
+| Tab Hoshino báo team chứng chỉ khác team LiveContainer | LiveContainer đang được ký bằng Apple ID khác với tài khoản đang đăng nhập trên PC. Cài lại Hoshino LC bằng đúng Apple ID đó (hoặc đăng nhập đúng tài khoản trên PC) rồi bấm *Nhận chứng chỉ từ PC* lại. |
 | Hoshino Mobile hết hạn / muốn tự làm mới | Trong app: **Cài đặt → Làm mới chính Hoshino Mobile → Làm mới Hoshino Mobile** (iPhone cắm vào máy tính đang chạy Hoshino Sideload). Hoặc bấm *Làm mới* cho `com.hoshino.mobile.…` trong thư viện trên máy tính. |
 | Muốn xem lỗi chi tiết | Mục **Nhật ký** (lọc "Lỗi") hoặc `%APPDATA%\HoshinoSideload\logs\app.log`. |
 | Hoshino Mobile không kết nối được máy tính | Điện thoại và PC phải cùng mạng Wi-Fi; cho phép `HoshinoSideload.exe` qua Windows Firewall (hoặc bấm "Khởi động lại" cạnh địa chỉ bridge trong Cài đặt); kiểm tra đúng IP LAN `192.168.x.x` + mã 8 ký tự; hoặc bấm **Gửi pairing + cấu hình cho Hoshino Mobile** rồi trong app bấm **Đọc cấu hình từ máy tính**. |
@@ -243,7 +266,8 @@ Kết quả lần chạy cuối (bản `dist` v1.2, 19/12/2026):
 
 - **Security Key 2FA**: chưa hỗ trợ (lõi `isideload` và cả iLoader/AltStore đều chưa hỗ trợ); app báo rõ khi gặp. Dùng Apple ID 2FA thiết bị tin cậy / SMS.
 - **Hoshino Mobile** là companion điều khiển máy tính qua Wi-Fi (cần PC bật Hoshino Sideload, có thể chạy nền/khay hệ thống + tự khởi động cùng Windows). Không tự ký IPA trên máy.
-- **LiveContainer**: app tích hợp sẵn LiveContainer (cài/mở từ tab Cài IPA) cho việc cài IPA không cần Apple ID và chạy nhiều phiên bản; không viết lại LiveContainer.
+- **LiveContainer**: app tích hợp sẵn LiveContainer (cài/mở từ tab Cài IPA) cho việc cài IPA không cần Apple ID và chạy nhiều phiên bản; không viết lại LiveContainer. Bản **Hoshino LC** (LiveContainer + SideStore + tab Hoshino) build từ fork `nuhuh-ahh/LiveContainer` qua GitHub Actions; chưa chạy thử trên iPhone thật trong môi trường này (chỉ xác nhận biên dịch + có symbol tab Hoshino trong binary).
+- **On-device refresh trong Hoshino LC**: dùng SideStore nhúng sẵn cần hồ sơ VPN (WireGuard/StosVPN) cài một lần trên máy — app không cài profile VPN hộ được; chưa có UI Hoshino riêng cho bước này.
 - Pairing file: đã tự đặt cho SideStore / LiveContainer / StikDebug / StikStore / Feather / Protokolle / Hoshino Mobile. SideStore vẫn cần cấu hình VPN (WireGuard) một lần theo hướng dẫn của SideStore — app không cài profile VPN hộ được.
 - Tự động làm mới chạy khi app còn sống (kể cả khi thu xuống khay); tắt hẳn app thì không refresh.
 - Chưa tải được IPA từ App Store (chỉ nhận file `.ipa` từ máy hoặc từ nguồn AltStore/SideStore).
@@ -259,3 +283,5 @@ Mã nguồn MIT. Lõi ký/cài dựa trên các dự án mã nguồn mở:
 - Ý tưởng & tham chiếu luồng người dùng từ [iloader](https://github.com/nab138/iloader) (MIT).
 
 Dự án cá nhân, không liên kết với Apple, SideStore, StikStore hay iLoader. Chỉ dùng với Apple ID và thiết bị của chính bạn.
+
+Riêng bản **Hoshino LC** (`mobile/lc-overlay/` + fork LiveContainer/SideStore) là tác phẩm phái sinh của [LiveContainer](https://github.com/LiveContainer/LiveContainer) và [SideStore](https://github.com/SideStore/SideStore) nên phát hành theo **AGPL-3.0**; mã nguồn đầy đủ gồm fork `nuhuh-ahh/LiveContainer` + overlay trong repo này.
