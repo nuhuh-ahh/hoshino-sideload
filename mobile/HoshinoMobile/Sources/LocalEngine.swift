@@ -708,7 +708,7 @@ final class LocalEngine {
                     if let sz = (v["size"] as? NSNumber)?.int64Value, sz > 0 { app.size = sz }
                     if !vs("localizedDescription").isEmpty { app.description = vs("localizedDescription") }
                 }
-                if app.name.isEmpty || app.bundleId.isEmpty || app.downloadUrl.isEmpty { continue }
+                if app.name.isEmpty || app.bundleId.isEmpty || (app.downloadUrl ?? "").isEmpty { continue }
                 list.append(app)
             }
         }

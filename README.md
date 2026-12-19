@@ -87,6 +87,27 @@ Vì máy Windows không biên dịch được Swift/iOS, IPA được build trê
 
 Workflow thứ hai **"Build Hoshino Sideload (Windows)"** build engine Rust + UI .NET 10 và upload `dist/` (dùng khi không muốn build trên máy).
 
+### Chế độ trên iPhone — không cần máy tính, không cần LiveContainer/SideStore (v1.3)
+
+Từ v1.3, Hoshino Mobile **nhúng thẳng lõi ký Rust** (chính crate `hoshino-engine` của bản Windows, biên dịch thành static lib `libhoshino_engine.a` cho `aarch64-apple-ios` ngay trong workflow iOS). Trên iPhone app tự làm mọi thứ:
+
+- **Đăng nhập Apple ID + 2FA + Anisette**, chọn team, tạo **App ID / chứng chỉ / profile** tự động khi cài (bạn không phải quản lý App ID).
+- **Cài IPA**: tab **Cài IPA** → *Chọn file .ipa & cài* (Files). App ký bằng Apple ID rồi cài thẳng lên chính iPhone. Không có khái niệm "cài không cần Apple ID" kiểu LiveContainer nữa — mọi app đều được ký bằng Apple ID của bạn.
+- **Thư viện**: làm mới, làm mới tất cả, tắt/bật lại (giữ bản sao lưu IPA trong `Documents/hoshino-core/backups/`), gỡ khỏi máy, xoá khỏi thư viện, **tự động làm mới** khi app đang mở và còn dưới 24 giờ.
+- **Nguồn AltStore/SideStore**: tải JSON + tải IPA + cài ngay trên iPhone.
+- **Cấu hình lưu trên máy** (`Documents/hoshino-core/local-state.json`): thư viện, nguồn, cài đặt, phiên anisette/chứng chỉ (`hoshino-core/storage`).
+
+**Lần đầu vẫn cần máy tính một lần** (để lấy pairing file — iOS không cho app tự tạo):
+
+1. Trên máy tính: cài Hoshino Mobile bằng Hoshino Sideload (như trước), mở app trên iPhone một lần.
+2. Trên máy tính: **Pairing file → Gửi pairing + cấu hình cho Hoshino Mobile**. Engine gửi `PairingFile.plist`, `ALTPairingFile.mobiledevicepairing`, `hoshino-bridge.json` **và toàn bộ thư mục `engine/storage`** (anisette + chứng chỉ/khoá riêng) vào `Documents/hoshino-core/storage/` của app.
+3. Trên iPhone: **Cài đặt → Chế độ trên iPhone → nhập cấu hình VPN loopback** (nút *Sao chép cấu hình* / *Lưu / mở bằng app VPN*): cài một app WireGuard (WireGuard, LocalDevVPN…) rồi dán/tạo tunnel từ `hoshino-vpn.conf` (`Address 10.7.0.10/24`, `AllowedIPs 10.7.0.1/32`, `Endpoint 127.0.0.1:51820`) và bật tunnel. Hoshino Mobile đã mở sẵn bộ nhận WireGuard loopback (boringtun) tại `127.0.0.1:51820` — tunnel này chỉ đi trong máy, không ra mạng ngoài.
+4. Bấm **Kiểm tra lại kết nối** — khi dòng "Tunnel tới thiết bị hoạt động" chuyển xanh, app đã sẵn sàng. Từ đây có thể tắt máy tính; các lần sau mở app là chạy (đăng nhập Apple ID lại trong app mỗi lần mở vì phiên Apple nằm trong bộ nhớ; anisette/chứng chỉ đã lưu sẵn).
+
+Cách hoạt động: `engine/src/ondevice.rs` thay usbmuxd bằng `idevice::provider::TcpProvider` trỏ tới `10.7.0.1` (chính iPhone qua tunnel), `engine/src/ffi.rs` mở C ABI `hoshino_core_init` / `hoshino_core_call` (cùng giao thức JSON-lines), `LocalCore.swift` + `LocalEngine.swift` trong app gọi vào đó. Trong app không còn thẻ LiveContainer/SideStore (phần Hoshino LC bên dưới vẫn giữ cho ai muốn dùng bản fork riêng).
+
+> Lưu ý trung thực: phần tunnel loopback + ký/cài on-device được kiểm thử ở mức engine (mock/FFI, 14 check) và build/link thành công trên CI; chưa thể chạy thử trên iPhone thật trong môi trường này. App iOS không tự cài được VPN profile nên bước nhập cấu hình VPN một lần là bắt buộc; nếu app VPN bạn dùng không nhận `Endpoint 127.0.0.1:51820`, hãy dùng WireGuard chính thức (tạo tunnel từ file `hoshino-vpn.conf`).
+
 ### Chứng chỉ cho LiveContainer (cài IPA ngay trên iPhone)
 
 LiveContainer ở chế độ JIT-less (mặc định trên iOS 18) ký các app cài bên trong bằng chính chứng chỉ đã ký LiveContainer — cùng team với Apple ID dùng để ký Hoshino Mobile / LiveContainer.
@@ -97,6 +118,8 @@ LiveContainer ở chế độ JIT-less (mặc định trên iOS 18) ký các app
 4. Lưu ý: LiveContainer kiểm tra team của chứng chỉ phải trùng team đã ký chính nó (ký LiveContainer bằng cùng Apple ID trong Hoshino Sideload là khớp). App cài trong LiveContainer vẫn hết hạn theo profile 7 ngày của tài khoản miễn phí và cần LiveContainer còn hạn.
 
 ### Refresh / đăng nhập ngay trên iPhone (không cần máy tính)?
+
+Từ **v1.3** đã có sẵn **Chế độ trên iPhone** (xem mục phía trên): lõi Rust nhúng trong app tự ký/cài/làm mới/đăng nhập ngay trên iPhone khi có pairing file + VPN loopback, không cần LiveContainer, SideStore hay máy tính. Phần dưới đây là ghi chú thiết kế cũ (cách SideStore làm) để tham khảo.
 
 Hoshino Mobile hiện là companion: ký, cài, làm mới đều do engine trên PC thực hiện qua cáp USB. Muốn làm mới & đăng nhập Apple ID ngay trên iPhone cần một bộ "SideStore-on-device":
 
