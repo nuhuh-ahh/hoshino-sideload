@@ -13,6 +13,9 @@ on:
     paths:
       - "mobile/**"
 
+permissions:
+  contents: write
+
 jobs:
   build-ipa:
     runs-on: macos-15
