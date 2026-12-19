@@ -280,70 +280,118 @@ struct TwoFactorSheet: View {
         ZStack {
             Color(hex: "#0B0E18").ignoresSafeArea()
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield.fill").foregroundColor(Palette.accent)
-                    Text("Xác thực hai yếu tố").font(.system(size: 20, weight: .bold)).foregroundColor(Palette.text)
-                    Spacer()
-                }
-                Text(desc).font(.system(size: 13.5)).foregroundColor(Palette.secondary)
-                if let err = params.lastError, !err.isEmpty {
-                    Text(err).font(.system(size: 13, weight: .semibold)).foregroundColor(Palette.red)
-                }
-                GlassField(placeholder: "Mã 6 chữ số", text: $code, keyboard: .numberPad)
-                    .focused($focused)
-                    .onAppear {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { focused = true }
-                    }
-                HStack(spacing: 8) {
-                    PillButton(title: "Xác nhận", icon: "checkmark", disabled: code.count < 6, action: {
-                        Task { await client.submit2fa(action: "submit_code", code: code) }
-                    })
-                    PillButton(title: "Gửi tới thiết bị", filled: false, action: {
-                        Task { await client.submit2fa(action: "send_to_devices") }
-                    })
-                    PillButton(title: "Gửi lại", filled: false, action: {
-                        Task { await client.submit2fa(action: "resend") }
-                    })
-                }
-                let others = otherNumbers
-                if !others.isEmpty {
-                    Text("Hoặc gửi SMS tới số khác:").font(.system(size: 12)).foregroundColor(Palette.muted)
-                    ScrollView(showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(others) { n in
-                                PillButton(title: "Gửi SMS tới " + n.numberWithDialCode, icon: "message.fill", filled: false, action: {
-                                    Task { await client.submit2fa(action: "send_sms", numberId: n.id) }
-                                })
-                            }
-                        }
-                    }
-                }
+                header
+                Text(descText)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(Palette.secondary)
+                errorText
+                codeField
+                actionRow
+                othersSection
                 Spacer()
-                Button {
-                    Task { await client.submit2fa(action: "abort") }
-                } label: {
-                    Text("Huỷ").font(.system(size: 14, weight: .semibold)).foregroundColor(Palette.red).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(PressableStyle())
+                abortButton
             }
             .padding(22)
         }
         .preferredColorScheme(.dark)
     }
 
-    private var desc: String {
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.shield.fill")
+                .foregroundColor(Palette.accent)
+            Text("Xác thực hai yếu tố")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(Palette.text)
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private var errorText: some View {
+        if let err = params.lastError, !err.isEmpty {
+            Text(err)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Palette.red)
+        }
+    }
+
+    private var codeField: some View {
+        GlassField(placeholder: "Mã 6 chữ số", text: $code, keyboard: .numberPad)
+            .focused($focused)
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    focused = true
+                }
+            }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 8) {
+            PillButton(title: "Xác nhận", icon: "checkmark", disabled: code.count < 6, action: {
+                Task { await client.submit2fa(action: "submit_code", code: code) }
+            })
+            PillButton(title: "Gửi tới thiết bị", filled: false, action: {
+                Task { await client.submit2fa(action: "send_to_devices") }
+            })
+            PillButton(title: "Gửi lại", filled: false, action: {
+                Task { await client.submit2fa(action: "resend") }
+            })
+        }
+    }
+
+    @ViewBuilder
+    private var othersSection: some View {
+        let others: [TrustedNumber] = otherNumbers
+        if !others.isEmpty {
+            Text("Hoặc gửi SMS tới số khác:")
+                .font(.system(size: 12))
+                .foregroundColor(Palette.muted)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(others) { n in
+                        PillButton(title: "Gửi SMS tới " + n.numberWithDialCode, icon: "message.fill", filled: false, action: {
+                            Task { await client.submit2fa(action: "send_sms", numberId: n.id) }
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    private var abortButton: some View {
+        Button {
+            Task { await client.submit2fa(action: "abort") }
+        } label: {
+            Text("Huỷ")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(Palette.red)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    private var descText: String {
         if params.unknown == true {
             return "Phương thức xác thực trước đó không thành công. Hãy gửi mã tới thiết bị Apple hoặc chọn số điện thoại bên dưới."
         }
         if params.sms == true {
-            let number = (params.numbers ?? []).first { $0.id == params.selectedNumberId }?.numberWithDialCode ?? "số điện thoại tin cậy"
-            return "Nhập mã xác thực 6 chữ số được gửi qua SMS tới \(number)."
+            var number: String = "số điện thoại tin cậy"
+            let list: [TrustedNumber] = params.numbers ?? []
+            if let sel: UInt32 = params.selectedNumberId {
+                for n in list where n.id == sel {
+                    number = n.numberWithDialCode
+                }
+            }
+            return "Nhập mã xác thực 6 chữ số được gửi qua SMS tới " + number + "."
         }
         return "Nhập mã xác thực 6 chữ số hiển thị trên thiết bị Apple của bạn."
     }
 
     private var otherNumbers: [TrustedNumber] {
-        (params.numbers ?? []).filter { $0.id != params.selectedNumberId }
+        let list: [TrustedNumber] = params.numbers ?? []
+        guard let sel: UInt32 = params.selectedNumberId else { return list }
+        return list.filter { $0.id != sel }
     }
 }
 
@@ -358,59 +406,115 @@ struct MaxCertsSheet: View {
         ZStack {
             Color(hex: "#0B0E18").ignoresSafeArea()
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.shield.fill").foregroundColor(Palette.amber)
-                    Text("Đã đạt giới hạn chứng chỉ").font(.system(size: 19, weight: .bold)).foregroundColor(Palette.text)
-                    Spacer()
-                }
-                Text("Apple ID miễn phí chỉ cho phép tối đa 3 chứng chỉ phát triển. Chọn chứng chỉ cũ để thu hồi rồi tiếp tục cài đặt.")
-                    .font(.system(size: 13))
-                    .foregroundColor(Palette.secondary)
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 8) {
-                        ForEach(certs) { c in
-                            Button {
-                                toggle(c)
-                            } label: {
-                                HStack {
-                                    Image(systemName: selected.contains(c.id) ? "checkmark.circle.fill" : "circle")
-                                        .foregroundColor(selected.contains(c.id) ? Palette.accent : Palette.muted)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(c.name ?? "Chứng chỉ")
-                                            .font(.system(size: 13.5, weight: .semibold))
-                                            .foregroundColor(Palette.text)
-                                            .lineLimit(1)
-                                        Text("Máy: " + (c.machineName ?? "?") + " · Serial: " + String((c.serialNumber ?? "").prefix(12)))
-                                            .font(.system(size: 11.5))
-                                            .foregroundColor(Palette.muted)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(selected.contains(c.id) ? 0.10 : 0.04)))
-                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected.contains(c.id) ? Palette.accent.opacity(0.6) : Color.white.opacity(0.1), lineWidth: 1))
-                            }
-                            .buttonStyle(PressableStyle())
-                        }
-                    }
-                }
-                HStack(spacing: 8) {
-                    PillButton(title: "Thu hồi & tiếp tục", icon: "trash", tint: Palette.red, disabled: selected.isEmpty, action: {
-                        let serials = certs.filter { selected.contains($0.id) }.compactMap { $0.serialNumber }
-                        Task { await client.respondMaxCerts(serials) }
-                    })
-                    PillButton(title: "Huỷ", filled: false, action: {
-                        Task { await client.respondMaxCerts(nil) }
-                    })
-                }
+                header
+                subtitle
+                certList
+                footer
             }
             .padding(22)
         }
         .preferredColorScheme(.dark)
     }
 
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.shield.fill")
+                .foregroundColor(Palette.amber)
+            Text("Đã đạt giới hạn chứng chỉ")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundColor(Palette.text)
+            Spacer()
+        }
+    }
+
+    private var subtitle: some View {
+        Text("Apple ID miễn phí chỉ cho phép tối đa 3 chứng chỉ phát triển. Chọn chứng chỉ cũ để thu hồi rồi tiếp tục cài đặt.")
+            .font(.system(size: 13))
+            .foregroundColor(Palette.secondary)
+    }
+
+    private var certList: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 8) {
+                ForEach(certs) { c in
+                    CertSelectRow(cert: c, isSelected: selected.contains(c.id), onTap: {
+                        toggle(c)
+                    })
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            PillButton(title: "Thu hồi & tiếp tục", icon: "trash", tint: Palette.red, disabled: selected.isEmpty, action: {
+                revokeSelected()
+            })
+            PillButton(title: "Huỷ", filled: false, action: {
+                Task { await client.respondMaxCerts(nil) }
+            })
+        }
+    }
+
+    private func revokeSelected() {
+        var serials: [String] = []
+        for c in certs where selected.contains(c.id) {
+            if let s = c.serialNumber {
+                serials.append(s)
+            }
+        }
+        Task { await client.respondMaxCerts(serials) }
+    }
+
     private func toggle(_ c: MaxCert) {
-        if selected.contains(c.id) { selected.remove(c.id) } else { selected.insert(c.id) }
+        if selected.contains(c.id) {
+            selected.remove(c.id)
+        } else {
+            selected.insert(c.id)
+        }
+    }
+}
+
+private struct CertSelectRow: View {
+    let cert: MaxCert
+    let isSelected: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(isSelected ? Palette.accent : Palette.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cert.name ?? "Chứng chỉ")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(1)
+                    Text(subtitleText)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Palette.muted)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rowFill))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(rowStroke, lineWidth: 1))
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    private var subtitleText: String {
+        let machine: String = cert.machineName ?? "?"
+        let serial: String = cert.serialNumber ?? ""
+        return "Máy: " + machine + " · Serial: " + String(serial.prefix(12))
+    }
+
+    private var rowFill: Color {
+        return Color.white.opacity(isSelected ? 0.10 : 0.04)
+    }
+
+    private var rowStroke: Color {
+        return isSelected ? Palette.accent.opacity(0.6) : Color.white.opacity(0.1)
     }
 }
