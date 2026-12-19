@@ -28,9 +28,27 @@ impl EErr {
     }
 }
 
-/// Write one JSON line to stdout (the protocol channel to the UI).
+use std::ffi::{c_char, CString};
+use std::sync::OnceLock;
+
+/// Optional callback installed by the embedded (iOS) build. When set, every
+/// JSON line is handed to this function instead of stdout.
+static SINK: OnceLock<unsafe extern "C" fn(*const c_char)> = OnceLock::new();
+
+/// Install the embedded event sink (call before emitting anything).
+pub fn set_sink(cb: unsafe extern "C" fn(*const c_char)) {
+    let _ = SINK.set(cb);
+}
+
+/// Write one JSON line to stdout - or to the embedded sink when installed.
 pub fn emit(value: Value) {
     if let Ok(s) = serde_json::to_string(&value) {
+        if let Some(cb) = SINK.get() {
+            if let Ok(c) = CString::new(s.as_str()) {
+                unsafe { cb(c.as_ptr()) };
+                return;
+            }
+        }
         use std::io::Write;
         let stdout = std::io::stdout();
         let mut lock = stdout.lock();

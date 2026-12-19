@@ -9,7 +9,7 @@ use idevice::afc::opcode::AfcFopenMode;
 use idevice::house_arrest::HouseArrestClient;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::lockdown::LockdownClient;
-use idevice::provider::UsbmuxdProvider;
+use crate::ondevice::DeviceProvider;
 use idevice::remote_pairing::{RemotePairingLockdownService, RpPairingFile};
 use idevice::usbmuxd::UsbmuxdConnection;
 use idevice::IdeviceService;
@@ -95,7 +95,7 @@ fn split_paths(paths: &'static str) -> Vec<&'static str> {
         .collect()
 }
 
-async fn list_user_apps(provider: &UsbmuxdProvider) -> Result<Vec<(String, String)>, EErr> {
+async fn list_user_apps(provider: &DeviceProvider) -> Result<Vec<(String, String)>, EErr> {
     let mut client = InstallationProxyClient::connect(provider)
         .await
         .map_err(|e| EErr::new("device_coms", e.to_string()))?;
@@ -119,7 +119,7 @@ async fn list_user_apps(provider: &UsbmuxdProvider) -> Result<Vec<(String, Strin
     Ok(out)
 }
 
-async fn device_ios_version(provider: &UsbmuxdProvider) -> String {
+async fn device_ios_version(provider: &DeviceProvider) -> String {
     let Ok(mut lc) = LockdownClient::connect(provider).await else {
         return String::new();
     };
@@ -257,7 +257,7 @@ pub async fn generate_pairing_bytes(
 }
 
 async fn write_to_app(
-    provider: &UsbmuxdProvider,
+    provider: &DeviceProvider,
     bundle_id: &str,
     files: &[(String, Vec<u8>)],
 ) -> Result<(), EErr> {
@@ -291,7 +291,7 @@ async fn write_to_app(
     Ok(())
 }
 
-async fn check_placed(provider: &UsbmuxdProvider, bundle_id: &str, paths: &[&str]) -> Option<bool> {
+async fn check_placed(provider: &DeviceProvider, bundle_id: &str, paths: &[&str]) -> Option<bool> {
     let house = HouseArrestClient::connect(provider).await.ok()?;
     let mut afc = house.vend_documents(bundle_id).await.ok()?;
     let first = paths.first().copied().unwrap_or("pairingFile.plist");

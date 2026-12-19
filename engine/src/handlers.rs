@@ -8,7 +8,8 @@ use base64::Engine as _;
 use base64::prelude::*;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::lockdown::LockdownClient;
-use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
+use idevice::provider::IdeviceProvider;
+use crate::ondevice::{self, DeviceProvider};
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
 use idevice::IdeviceService;
 use isideload::anisette::AnisetteClientInfo;
@@ -51,6 +52,17 @@ fn date_to_iso(date: plist::Date) -> String {
 }
 
 pub async fn handle(engine: &Arc<Engine>, method: &str, params: Value) -> Result<Value, EErr> {
+    if ondevice::is_active()
+        && matches!(
+            method,
+            "pairing_generate" | "pairing_place" | "pairing_export" | "mobile_provision" | "livecontainer_cert"
+        )
+    {
+        return Err(EErr::new(
+            "not_supported",
+            "Chức năng này cần iPhone cắm vào máy tính (không chạy được ngay trên iPhone).",
+        ));
+    }
     match method {
         "engine_info" => engine_info(engine).await,
         "list_devices" => list_devices().await,
@@ -70,6 +82,8 @@ pub async fn handle(engine: &Arc<Engine>, method: &str, params: Value) -> Result
         "list_app_ids" => list_app_ids(engine).await,
         "delete_app_id" => delete_app_id(engine, params).await,
         "select_team" => select_team(engine, params).await,
+        "ondevice_init" => ondevice::init_cmd(&params),
+        "ondevice_status" => Ok(ondevice::status_cmd()),
         "pairing_status" => crate::pairing::status(engine, params).await,
         "pairing_generate" => crate::pairing::generate(engine, params).await,
         "pairing_place" => crate::pairing::place(engine, params).await,
@@ -96,6 +110,7 @@ async fn engine_info(engine: &Arc<Engine>) -> Result<Value, EErr> {
     Ok(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "mock": engine.mock,
+        "onDevice": ondevice::is_active(),
         "dataDir": engine.data_dir.to_string_lossy(),
         "storageDir": engine.storage_dir().to_string_lossy(),
         "usbmuxdOk": usbmuxd_ok,
@@ -103,6 +118,9 @@ async fn engine_info(engine: &Arc<Engine>) -> Result<Value, EErr> {
 }
 
 async fn list_devices() -> Result<Value, EErr> {
+    if ondevice::is_active() {
+        return list_local_device().await;
+    }
     let mut usbmuxd = UsbmuxdConnection::default().await.map_err(|e| {
         EErr::new(
             "usbmuxd",
@@ -200,7 +218,74 @@ async fn list_devices() -> Result<Value, EErr> {
     Ok(json!({ "devices": out }))
 }
 
-pub(crate) async fn provider_for(udid: &str) -> Result<UsbmuxdProvider, EErr> {
+/// On-device: the single device described by the saved pairing file, queried
+/// through the loopback tunnel at 10.7.0.1.
+async fn list_local_device() -> Result<Value, EErr> {
+    let Some(state) = ondevice::local_provider("")? else {
+        return Ok(json!({ "devices": [] }));
+    };
+    let udid = ondevice::device_udid().unwrap_or_default();
+    let mut item = json!({
+        "udid": udid,
+        "deviceId": 420,
+        "connectionType": "OnDevice",
+        "name": "iPhone",
+        "productType": "",
+        "productVersion": "",
+        "serialNumber": "",
+        "battery": -1,
+        "trusted": false,
+    });
+    let info = tokio::time::timeout(Duration::from_secs(6), async {
+        let mut lockdown = LockdownClient::connect(&state).await?;
+        let pairing = state.get_pairing_file().await?;
+        lockdown.start_session(&pairing).await?;
+        let name = lockdown.get_value(Some("DeviceName"), None).await?;
+        let version = lockdown.get_value(Some("ProductVersion"), None).await?;
+        let ptype = lockdown.get_value(Some("ProductType"), None).await?;
+        let serial = lockdown.get_value(Some("SerialNumber"), None).await.ok();
+        let battery = lockdown
+            .get_value(Some("BatteryCurrentCapacity"), Some("com.apple.mobile.battery"))
+            .await
+            .ok();
+        Ok::<_, idevice::IdeviceError>((name, version, ptype, serial, battery))
+    })
+    .await;
+    match info {
+        Ok(Ok((name, version, ptype, serial, battery))) => {
+            item["trusted"] = json!(true);
+            item["name"] = json!(name.as_string().unwrap_or("iPhone"));
+            item["productVersion"] = json!(version.as_string().unwrap_or(""));
+            item["productType"] = json!(ptype.as_string().unwrap_or(""));
+            item["serialNumber"] = json!(serial
+                .and_then(|s| s.as_string().map(|x| x.to_string()))
+                .unwrap_or_default());
+            let batt = battery.and_then(|b| {
+                b.as_unsigned_integer()
+                    .or_else(|| b.as_signed_integer().map(|x| x.max(0) as u64))
+            });
+            item["battery"] = json!(batt.map(|b| b as i64).unwrap_or(-1));
+        }
+        Ok(Err(e)) => {
+            proto::emit_log(
+                "warn",
+                &format!("Không đọc được thông tin thiết bị qua tunnel (bật VPN chưa?): {e}"),
+            );
+        }
+        Err(_) => {
+            proto::emit_log(
+                "warn",
+                "Hết thời gian chờ thiết bị qua tunnel — kiểm tra VPN loopback đã bật chưa",
+            );
+        }
+    }
+    Ok(json!({ "devices": [item], "onDevice": true }))
+}
+
+pub(crate) async fn provider_for(udid: &str) -> Result<DeviceProvider, EErr> {
+    if let Some(local) = ondevice::local_provider(udid)? {
+        return Ok(local);
+    }
     let mut usbmuxd = UsbmuxdConnection::default().await.map_err(|e| {
         EErr::new(
             "usbmuxd",
@@ -214,7 +299,7 @@ pub(crate) async fn provider_for(udid: &str) -> Result<UsbmuxdProvider, EErr> {
         )
     })?;
     let addr = UsbmuxdAddr::from_env_var().map_err(|e| EErr::new("usbmuxd", e.to_string()))?;
-    Ok(dev.to_provider(addr, "hoshino-sideload"))
+    Ok(DeviceProvider::Usb(dev.to_provider(addr, "hoshino-sideload")))
 }
 
 // ---------------------------------------------------------------- login / account

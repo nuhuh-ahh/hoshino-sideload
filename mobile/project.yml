@@ -32,5 +32,8 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
+        SWIFT_OBJC_BRIDGING_HEADER: HoshinoMobile/Bridging/HoshinoMobile-Bridging-Header.h
+        LIBRARY_SEARCH_PATHS: $(inherited) $(SRCROOT)/HoshinoMobile/Vendor
+        OTHER_LDFLAGS: $(inherited) -lhoshino_engine -framework Security -framework CoreFoundation -framework SystemConfiguration -framework Foundation
     scheme:
       testTargets: []
