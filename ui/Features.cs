@@ -705,7 +705,7 @@ public partial class MainWindow
         if (_engine == null || !_engine.IsRunning) return false;
         try
         {
-            var res = await _engine.CallAsync("livecontainer_cert", new { udid = dev.Udid }, 120000);
+            var res = await _engine.CallAsync("livecontainer_cert", new { udid = dev.Udid, url = _bridgeUrl ?? "", token = _bridgeToken ?? "" }, 120000);
             var pw = Str(res, "password");
             var team = Str(res, "teamId");
             var size = Str(res, "size");

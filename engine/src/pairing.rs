@@ -447,24 +447,49 @@ pub async fn livecontainer_cert(engine: &Arc<Engine>, params: Value) -> Result<V
             "Chưa thấy LiveContainer trên iPhone. Hãy cài LiveContainer (hoặc bản LiveContainer + SideStore) trước rồi thử lại.",
         ));
     };
-    let files = vec![
+    let bridge_url = params
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let bridge_token = params
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut files = vec![
         ("hoshino-cert.p12".to_string(), exp.p12.clone()),
         (
             "hoshino-cert-pass.txt".to_string(),
             exp.password.clone().into_bytes(),
         ),
     ];
+    let mut names = vec![
+        "hoshino-cert.p12".to_string(),
+        "hoshino-cert-pass.txt".to_string(),
+    ];
+    if !bridge_url.is_empty() && !bridge_token.is_empty() {
+        let config = json!({
+            "url": bridge_url,
+            "token": bridge_token,
+            "updatedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        })
+        .to_string();
+        files.push(("hoshino-bridge.json".to_string(), config.into_bytes()));
+        names.push("hoshino-bridge.json".to_string());
+    }
     write_to_app(&provider, &bundle_id, &files).await?;
     proto::emit_log(
         "info",
         &format!(
-            "Đã gửi chứng chỉ ký (team {}) vào LiveContainer ({bundle_id}): hoshino-cert.p12 + hoshino-cert-pass.txt",
-            exp.team_id
+            "Đã gửi chứng chỉ ký (team {}) vào LiveContainer ({bundle_id}): {}",
+            exp.team_id,
+            names.join(" + ")
         ),
     );
     Ok(json!({
         "bundleId": bundle_id,
-        "files": ["hoshino-cert.p12", "hoshino-cert-pass.txt"],
+        "files": names,
         "password": exp.password,
         "teamId": exp.team_id,
         "machineId": exp.machine_id,

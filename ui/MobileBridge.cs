@@ -788,7 +788,7 @@ public partial class MainWindow
                 if (_engine == null || !_engine.IsRunning) return (500, BridgeJson(new Dictionary<string, object?> { ["error"] = "Engine chưa chạy." }), json);
                 try
                 {
-                    var res = await _engine.CallAsync("livecontainer_cert", new { udid = dev.Udid }, 120000);
+                    var res = await _engine.CallAsync("livecontainer_cert", new { udid = dev.Udid, url = _bridgeUrl ?? "", token = _bridgeToken ?? "" }, 120000);
                     await Dispatcher.InvokeAsync(() => AddLog("info", "bridge", "Đã gửi chứng chỉ ký vào LiveContainer."));
                     return (200, res.GetRawText(), json);
                 }

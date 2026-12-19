@@ -232,9 +232,23 @@ pub async fn handle(engine: &Engine, method: &str, params: Value) -> Result<Valu
                 .filter(|p| !p.is_empty())
                 .map(|p| p.to_string())
                 .unwrap_or_else(|| "MOCK-MACHINE-ID".to_string());
+            let has_bridge = params
+                .get("url")
+                .and_then(|v| v.as_str())
+                .map(|u| !u.is_empty())
+                .unwrap_or(false)
+                && params
+                    .get("token")
+                    .and_then(|v| v.as_str())
+                    .map(|t| !t.is_empty())
+                    .unwrap_or(false);
+            let mut files = vec!["hoshino-cert.p12", "hoshino-cert-pass.txt"];
+            if has_bridge {
+                files.push("hoshino-bridge.json");
+            }
             Ok(json!({
                 "bundleId": "com.kdt.livecontainer.ABCDE12345",
-                "files": ["hoshino-cert.p12", "hoshino-cert-pass.txt"],
+                "files": files,
                 "password": pw,
                 "teamId": s.team,
                 "machineId": "MOCK-MACHINE-ID",

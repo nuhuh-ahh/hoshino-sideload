@@ -39,13 +39,11 @@ jobs:
 
       - name: Apply Hoshino overlay
         run: |
-          if [ -d mobile/lc-overlay ]; then
-            mkdir -p lc-src/LiveContainerSwiftUI/Hoshino
-            cp -R mobile/lc-overlay/. lc-src/LiveContainerSwiftUI/Hoshino/
-            if [ -f mobile/lc-overlay/patch_lctab.py ]; then
-              python3 mobile/lc-overlay/patch_lctab.py lc-src
-            fi
-          fi
+          set -e
+          test -d mobile/lc-overlay/Hoshino
+          mkdir -p lc-src/LiveContainerSwiftUI/Hoshino
+          cp mobile/lc-overlay/Hoshino/*.swift lc-src/LiveContainerSwiftUI/Hoshino/
+          python3 mobile/lc-overlay/patch_lctab.py lc-src
           git -C lc-src status --short | head -20
 
       - name: Archive
@@ -65,3 +63,12 @@ jobs:
           path: |
             lc-src/LiveContainer.ipa
             lc-src/LiveContainer+SideStore.ipa
+
+      - name: Attach IPAs to GitHub release (tags lc-v*)
+        if: startsWith(github.ref, 'refs/tags/lc-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            lc-src/LiveContainer.ipa
+            lc-src/LiveContainer+SideStore.ipa
+          generate_release_notes: true
