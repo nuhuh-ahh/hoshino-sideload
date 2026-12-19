@@ -1,0 +1,67 @@
+name: Build Hoshino LC (LiveContainer + SideStore fork)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/lc-overlay/**"
+      - ".github/workflows/build-hoshino-lc.yml"
+    tags:
+      - "lc-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      scheme: LiveContainer
+      archive_path: archive
+    steps:
+      - name: Checkout Hoshino
+        uses: actions/checkout@v4
+
+      - name: Checkout LiveContainer fork
+        uses: actions/checkout@v4
+        with:
+          repository: nuhuh-ahh/LiveContainer
+          path: lc-src
+          submodules: recursive
+
+      - name: Show Xcode
+        run: xcodebuild -version && swift --version
+
+      - name: Install packaging tools
+        run: brew install ldid wget xcpretty || true
+
+      - name: Apply Hoshino overlay
+        run: |
+          if [ -d mobile/lc-overlay ]; then
+            mkdir -p lc-src/LiveContainerSwiftUI/Hoshino
+            cp -R mobile/lc-overlay/. lc-src/LiveContainerSwiftUI/Hoshino/
+            if [ -f mobile/lc-overlay/patch_lctab.py ]; then
+              python3 mobile/lc-overlay/patch_lctab.py lc-src
+            fi
+          fi
+          git -C lc-src status --short | head -20
+
+      - name: Archive
+        working-directory: lc-src
+        run: |
+          set -o pipefail
+          xcodebuild archive -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj -sdk iphoneos -arch arm64 -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | xcpretty
+
+      - name: Package IPAs
+        working-directory: lc-src
+        run: sh .github/build_github.sh
+
+      - name: Upload HoshinoLC IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HoshinoLC-unsigned-ipa
+          path: |
+            lc-src/LiveContainer.ipa
+            lc-src/LiveContainer+SideStore.ipa
