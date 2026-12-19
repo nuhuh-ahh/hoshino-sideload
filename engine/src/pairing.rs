@@ -425,6 +425,54 @@ pub async fn place(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
     }))
 }
 
+/// Export the account's signing certificate as .p12 (+ password file) and place
+/// both into LiveContainer's Documents folder, so LiveContainer's
+/// "Import Certificate" can pick them up and sign installed apps on-device.
+pub async fn livecontainer_cert(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
+    let udid = udid_from(&params)?;
+    let password = params
+        .get("password")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let exp = crate::handlers::export_cert_p12_inner(engine, password).await?;
+    let provider = provider_for(&udid).await?;
+    let apps = list_user_apps(&provider).await?;
+    let Some((bundle_id, _)) = apps.into_iter().find(|(b, n)| {
+        match_pairing_app(b, n)
+            .map(|a| a.name == "LiveContainer")
+            .unwrap_or(false)
+    }) else {
+        return Err(EErr::new(
+            "not_installed",
+            "Chưa thấy LiveContainer trên iPhone. Hãy cài LiveContainer (hoặc bản LiveContainer + SideStore) trước rồi thử lại.",
+        ));
+    };
+    let files = vec![
+        ("hoshino-cert.p12".to_string(), exp.p12.clone()),
+        (
+            "hoshino-cert-pass.txt".to_string(),
+            exp.password.clone().into_bytes(),
+        ),
+    ];
+    write_to_app(&provider, &bundle_id, &files).await?;
+    proto::emit_log(
+        "info",
+        &format!(
+            "Đã gửi chứng chỉ ký (team {}) vào LiveContainer ({bundle_id}): hoshino-cert.p12 + hoshino-cert-pass.txt",
+            exp.team_id
+        ),
+    );
+    Ok(json!({
+        "bundleId": bundle_id,
+        "files": ["hoshino-cert.p12", "hoshino-cert-pass.txt"],
+        "password": exp.password,
+        "teamId": exp.team_id,
+        "machineId": exp.machine_id,
+        "serialNumber": exp.serial_number,
+        "size": exp.p12.len(),
+    }))
+}
+
 pub async fn export(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
     let udid = udid_from(&params)?;
     let dest = params

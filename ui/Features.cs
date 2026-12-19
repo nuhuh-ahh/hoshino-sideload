@@ -687,6 +687,44 @@ public partial class MainWindow
         }
     }
 
+    private async void SendCertLiveContainer_Click(object sender, RoutedEventArgs e) => await SendCertToLiveContainerAsync(true);
+
+    /// <summary>
+    /// Export the account's signing certificate as .p12 + password file and place
+    /// both into LiveContainer's Documents (JIT-less LiveContainer signs installed
+    /// apps with the same certificate that signed the host app).
+    /// </summary>
+    private async Task<bool> SendCertToLiveContainerAsync(bool notify)
+    {
+        var dev = _selectedDevice;
+        if (dev == null || !dev.Trusted)
+        {
+            if (notify) Toast("Chưa có iPhone nào được kết nối.", "warn");
+            return false;
+        }
+        if (_engine == null || !_engine.IsRunning) return false;
+        try
+        {
+            var res = await _engine.CallAsync("livecontainer_cert", new { udid = dev.Udid }, 120000);
+            var pw = Str(res, "password");
+            var team = Str(res, "teamId");
+            var size = Str(res, "size");
+            AddLog("info", "ui", $"Đã gửi chứng chỉ ký cho LiveContainer: team {team}, mật khẩu {pw}, {size} bytes (hoshino-cert.p12 + hoshino-cert-pass.txt).");
+            if (notify)
+            {
+                try { Clipboard.SetText(pw); } catch { }
+                Toast($"Đã gửi chứng chỉ (team {team}) vào LiveContainer. Mở LiveContainer → Cài đặt → Import Certificate → chọn hoshino-cert.p12, mật khẩu (đã copy): {pw}", "success");
+            }
+            return true;
+        }
+        catch (EngineException ex)
+        {
+            if (notify) Toast("Gửi chứng chỉ cho LiveContainer thất bại: " + FirstLine(ex.Message), "error");
+            AddLog("warn", "ui", "livecontainer_cert: " + FirstLine(ex.Message));
+            return false;
+        }
+    }
+
     private void AutoPlace_Changed(object sender, RoutedEventArgs e)
     {
         if (_suppressAutoPlaceEvent) return;

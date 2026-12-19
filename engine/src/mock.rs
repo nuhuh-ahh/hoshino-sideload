@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::prelude::*;
 use isideload::auth::apple_account::TwoFactorCallbackResponse as TfaResponse;
 use serde_json::{json, Value};
 
@@ -195,6 +197,51 @@ pub async fn handle(engine: &Engine, method: &str, params: Value) -> Result<Valu
             Ok(json!({ "path": dest, "size": 4096, "hasRppairing": true }))
         }
         "mobile_provision" => Ok(json!({ "bundleId": "com.hoshino.mobile.ABCDE12345", "ok": true })),
+        "export_cert_p12" => {
+            let s = ms().lock().unwrap();
+            if !s.logged_in {
+                return Err(EErr::new("not_logged_in", "Bạn chưa đăng nhập Apple ID. Hãy đăng nhập trong mục Cài đặt trước."));
+            }
+            let pw = params
+                .get("password")
+                .and_then(|v| v.as_str())
+                .filter(|p| !p.is_empty())
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "MOCK-MACHINE-ID".to_string());
+            Ok(json!({
+                "p12Base64": BASE64_STANDARD.encode(b"MOCK-P12-DATA"),
+                "password": pw,
+                "teamId": s.team,
+                "machineId": "MOCK-MACHINE-ID",
+                "serialNumber": "MOCKSERIAL01",
+                "size": 14
+            }))
+        }
+        "livecontainer_cert" => {
+            let udid = params.get("udid").and_then(|v| v.as_str()).unwrap_or("");
+            if udid.is_empty() {
+                return Err(EErr::new("no_device", "Chưa chọn thiết bị."));
+            }
+            let s = ms().lock().unwrap();
+            if !s.logged_in {
+                return Err(EErr::new("not_logged_in", "Bạn chưa đăng nhập Apple ID. Hãy đăng nhập trong mục Cài đặt trước."));
+            }
+            let pw = params
+                .get("password")
+                .and_then(|v| v.as_str())
+                .filter(|p| !p.is_empty())
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "MOCK-MACHINE-ID".to_string());
+            Ok(json!({
+                "bundleId": "com.kdt.livecontainer.ABCDE12345",
+                "files": ["hoshino-cert.p12", "hoshino-cert-pass.txt"],
+                "password": pw,
+                "teamId": s.team,
+                "machineId": "MOCK-MACHINE-ID",
+                "serialNumber": "MOCKSERIAL01",
+                "size": 14
+            }))
+        }
         "reset_anisette" => Ok(json!({ "deleted": true })),
         "check_anisette" => {
             let url = params.get("url").and_then(|v| v.as_str()).unwrap_or("");

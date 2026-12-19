@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 enum BridgeError: Error {
     case badUrl
@@ -304,6 +305,21 @@ final class BridgeClient: ObservableObject {
         if await post("/api/deactivate", ["bundleId": bundleId], timeout: 90) {
             Haptics.success()
             toast("Đã tắt ứng dụng. Bản sao lưu IPA được giữ lại để bật lại sau.", kind: "success")
+        }
+    }
+
+    /// Exports the PC's signing certificate (.p12 + password) into LiveContainer's Documents.
+    func sendCertToLiveContainer() async {
+        do {
+            let data = try await request("POST", "/api/send_cert_livecontainer", body: [:], timeout: 120)
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let pw = (obj?["password"] as? String) ?? ""
+            let team = (obj?["teamId"] as? String) ?? ""
+            UIPasteboard.general.string = pw
+            Haptics.success()
+            toast("Đã gửi chứng chỉ (team " + team + ") vào LiveContainer. Mở LiveContainer → Cài đặt → Import Certificate → chọn hoshino-cert.p12, mật khẩu đã copy: " + pw, kind: "success")
+        } catch {
+            toast(friendlyError(error), kind: "error")
         }
     }
 

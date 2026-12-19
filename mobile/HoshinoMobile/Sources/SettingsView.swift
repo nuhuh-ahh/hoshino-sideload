@@ -11,12 +11,14 @@ struct SettingsView: View {
                     .staggered(appeared, index: 0)
                 selfRefreshCard
                     .staggered(appeared, index: 1)
-                refreshCard
+                liveContainerCertCard
                     .staggered(appeared, index: 2)
-                pairingCard
+                refreshCard
                     .staggered(appeared, index: 3)
-                aboutCard
+                pairingCard
                     .staggered(appeared, index: 4)
+                aboutCard
+                    .staggered(appeared, index: 5)
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -123,6 +125,28 @@ struct SettingsView: View {
                 }
             })
             Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Signing certificate for LiveContainer
+
+    private var liveContainerCertCard: some View {
+        GlassCard(padding: 16, tint: Palette.accent2) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Chứng chỉ ký cho LiveContainer", systemImage: "checkmark.seal.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Palette.text)
+                Text("Xuất chứng chỉ + khoá riêng của Apple ID trên máy tính thành hoshino-cert.p12 rồi gửi vào Documents của LiveContainer. Mở LiveContainer → Cài đặt → Import Certificate → chọn hoshino-cert.p12 (mật khẩu tự copy). LiveContainer sẽ ký & cài IPA ngay trên iPhone bằng chứng chỉ này mà không cần thêm App ID.")
+                    .font(.system(size: 12))
+                    .foregroundColor(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    PillButton(title: "Gửi chứng chỉ sang LiveContainer", icon: "paperplane.fill", compact: true, action: {
+                        Task { await client.sendCertToLiveContainer() }
+                    })
+                    Spacer(minLength: 0)
+                }
+            }
         }
     }
 

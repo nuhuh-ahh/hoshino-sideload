@@ -281,6 +281,8 @@ public partial class MainWindow
         Check("pairing: generate", genOk);
         var provOk = await ProvisionMobileAsync(false);
         Check("pairing: provision Hoshino Mobile", provOk);
+        var certLcOk = await SendCertToLiveContainerAsync(false);
+        Check("pairing: send cert to LiveContainer", certLcOk);
         _suppressAutoPlaceEvent = true;
         AutoPlaceSwitch.IsChecked = false;
         _suppressAutoPlaceEvent = false;
@@ -325,6 +327,8 @@ public partial class MainWindow
         Check("bridge: /api/pairing/place ok", placeStatus == 200 && placeBody.Contains("placed"), placeBody.Substring(0, Math.Min(120, placeBody.Length)));
         var (pairStatus, pairBody) = await HttpCallAsync("GET", $"{bridge}/api/pairing", token);
         Check("bridge: /api/pairing status ok", pairStatus == 200 && pairBody.Contains("supportsRppairing"), $"status={pairStatus}");
+        var (lcCertStatus, lcCertBody) = await HttpCallAsync("POST", $"{bridge}/api/send_cert_livecontainer", token, "{}");
+        Check("bridge: /api/send_cert_livecontainer ok", lcCertStatus == 200 && lcCertBody.Contains("hoshino-cert.p12") && lcCertBody.Contains("\"password\""), $"status={lcCertStatus} {lcCertBody.Substring(0, Math.Min(140, lcCertBody.Length))}");
         // ---------- 8b. deactivate / activate (SideStore-style: keep IPA backup, reinstall later) ----------
         var secondApp = Library.FirstOrDefault(a => a.Name.Contains("Second_App"));
         if (secondApp != null)

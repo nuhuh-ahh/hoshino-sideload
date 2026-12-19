@@ -9,7 +9,7 @@ và **làm mới (refresh)** ứng dụng chỉ bằng một cú bấm.
 - **Lõi ký & cài:** dùng crate mã nguồn mở [isideload](https://github.com/nab138/isideload) 0.6.4 (MIT) — cùng lõi mà iLoader dùng — và [idevice](https://github.com/jkcoxson/idevice) 0.1.68 (MIT) để nói chuyện với iPhone qua usbmuxd.
 - **Hoshino Mobile:** app iPhone (SwiftUI, giao diện Liquid Glass) trong `mobile/` — điều khiển Hoshino Sideload trên máy tính qua Wi-Fi (HTTP bridge cổng 8765); IPA build bằng GitHub Actions (`.github/workflows/build-ios.yml`), sau đó ký & cài bằng chính app này.
 - **Bản 1.1:** thêm Nguồn ứng dụng (AltStore/SideStore JSON), tự đặt pairing file (lockdown + RPPairing cho iOS 17.4+) vào SideStore / LiveContainer / StikDebug / Hoshino Mobile, chọn nhiều team, chạy nền + tự khởi động cùng Windows, HTTP bridge cho Hoshino Mobile.
-- **Bản 1.2:** **Tắt / Bật lại ứng dụng kiểu SideStore** (deactivate: gỡ khỏi iPhone nhưng giữ bản sao lưu IPA trong thư viện; activate: ký lại & cài lại từ bản sao lưu), **tự làm mới chính Hoshino Mobile** (thẻ trong Cài đặt của app), giao diện Hoshino Mobile gọn theo màn hình iPhone XS 375×812, chuyển động kiểu iOS 27 (spring, matched geometry tab bar, staggered, haptics), Liquid Glass đậm hơn (sheen, glow, focus ring, progress gradient).
+- **Bản 1.2:** **Tắt / Bật lại ứng dụng kiểu SideStore** (deactivate: gỡ khỏi iPhone nhưng giữ bản sao lưu IPA trong thư viện; activate: ký lại & cài lại từ bản sao lưu), **tự làm mới chính Hoshino Mobile** (thẻ trong Cài đặt của app), giao diện Hoshino Mobile gọn theo màn hình iPhone XS 375×812, chuyển động kiểu iOS 27 (spring, matched geometry tab bar, staggered, haptics), Liquid Glass đậm hơn (sheen, glow, focus ring, progress gradient), **gửi chứng chỉ ký (.p12) cho LiveContainer** để LiveContainer ký & cài IPA ngay trên iPhone.
 
 ## Tải về (bản build sẵn)
 
@@ -59,14 +59,15 @@ Mẹo: mục *Cài đặt IPA* có nút tải nhanh **SideStore** hoặc **SideS
 | Anisette | Preset: StikStore (`ani3.stikstore.app`, mặc định), SideStore (`new.ani.sidestore.io`), StikStore dự phòng (`ani.stikstore.app`), iloader (`ani.iloader.app`), Jkcoxson (`mac-ani.jkcoxson.com`), hoặc URL tuỳ chỉnh. Nút kiểm tra gọi `/v3/client_info` và báo HTTP + độ trễ. |
 | Cài IPA | Kéo & thả, đọc metadata trực tiếp từ zip (không giải nén cả file), lấy icon `AppIcon*.png`, đăng ký thiết bị + App ID + App Group + profile, ký Mach-O (CMS) và cài qua AFC + installation_proxy; báo tiến trình theo % và từng bước. |
 | Thư viện & làm mới | Lưu `library.json` (bundle ID gốc + bundle ID đã kèm Team ID, đường dẫn IPA, hạn, profile…). Refresh = ký lại + cài đè, cập nhật hạn mới lấy từ `ExpirationDate` của `embedded.mobileprovision`. Tự động refresh theo hạn 24h. Gỡ khỏi máy (uninstall qua installation_proxy) hoặc xoá khỏi thư viện. |
+| Chứng chỉ cho LiveContainer | Xuất chứng chỉ + khoá riêng của Apple ID dạng PKCS#12 (mật khẩu mặc định = machine ID, tự copy) và ghi `hoshino-cert.p12` + `hoshino-cert-pass.txt` vào `Documents` của LiveContainer qua House Arrest — LiveContainer (chế độ JIT-less) dùng chứng chỉ này để ký & cài IPA ngay trên iPhone, không cần thêm App ID. Nút trên trang Pairing file, thẻ trong Cài đặt của Hoshino Mobile, hoặc `POST /api/send_cert_livecontainer`. |
 | Tắt / Bật lại (SideStore-style) | **Tắt**: tự lưu bản sao lưu IPA vào `backups/` (nếu IPA gốc mới hơn thì làm mới bản sao lưu trước), gỡ app khỏi iPhone, đánh dấu `deactivated` — app vẫn nằm trong thư viện với badge *Đã tắt* + *Có bản sao lưu IPA*, bỏ qua khi làm mới tất cả / tự động làm mới. **Bật lại**: ký & cài lại từ bản sao lưu (hoặc IPA gốc), hạn mới 7 ngày. Xoá khỏi thư viện thì xoá luôn bản sao lưu. |
 | Giới hạn tài khoản | Khi Apple báo đạt giới hạn chứng chỉ, app hiện hộp thoại cho chọn chứng chỉ cũ để thu hồi rồi tự tiếp tục cài. Lỗi hết App ID / hết hạn mức có gợi ý tiếng Việt. |
 | Khác | Toast thông báo, hộp thoại xác nhận, log file `logs/app.log`, giao diện tối tự vẽ (title bar riêng), cửa sổ nhớ thiết bị đã chọn. |
 | Nguồn ứng dụng | Thêm URL nguồn AltStore/SideStore (JSON, hỗ trợ cả `versions[]` lẫn định dạng cũ), tải icon, duyệt danh sách, **Tải & Cài** (tải IPA → kiểm tra → ký → cài, có tiến trình). Preset sẵn `https://apps.sidestore.io/`. |
 | Pairing file | Tạo pairing file kiểu iLoader: lấy lockdown pairing record, bật Wi-Fi debugging, với **iOS 17.4+ tạo thêm RPPairing** (remote pairing, host `hoshino-xxxxxx`, cache lại) rồi gộp thành 1 plist. Tự đặt vào Documents của **SideStore** (`ALTPairingFile.mobiledevicepairing`, `PairingFile_RemoteRP.plist`, `PairingFile_Lockdown.plist`), **LiveContainer** (`SideStore/Documents/ALTPairingFile.mobiledevicepairing`), **StikDebug / StikStore / Feather / Protokolle** (`pairingFile.plist`) và **Hoshino Mobile** qua House Arrest/AFC. Có nút đặt từng app, đặt tất cả, xuất ra file, và **tự động đặt khi kết nối thiết bị / sau khi cài app**. |
 | Chạy nền | Thu nhỏ xuống khay hệ thống khi đóng cửa sổ (vẫn quét thiết bị + tự động làm mới), menu khay (Mở, Làm mới tất cả, Thoát), tuỳ chọn **Tự khởi động cùng Windows** (`HKCU\...\Run` với `--minimized`). |
-| HTTP bridge | Máy chủ HTTP nhỏ trong app (cổng 8765, token 8 ký tự, ưu tiên IP LAN 192.168.x.x thay vì Tailscale) cho Hoshino Mobile: `/api/state` (kèm `deactivated`, `hasBackup`), `/api/events` (long-poll: 2FA, max_certs, progress, log, `install_done` có `refresh`/`activate`), `/api/login`, `/api/2fa`, `/api/team`, `/api/install`, `/api/refresh(_all)` (refresh app đang tắt = bật lại), `/api/deactivate`, `/api/activate`, `/api/uninstall`, `/api/remove`, `/api/sources*`, `/api/settings`, `/api/check_anisette`, `/api/pairing*`, `/api/provision_mobile`, `/api/quick_install`, `/api/reset_anisette`. |
-| Hoshino Mobile | `mobile/HoshinoMobile.ipa` (sau khi build bằng GitHub Actions): app SwiftUI giao diện Liquid Glass cho iPhone XS / iOS 18 — 5 tab: Ứng dụng (hạn 7 ngày, làm mới, **tắt/bật lại có bản sao lưu IPA**, gỡ), Nguồn (duyệt + cài từ nguồn), Cài IPA (SideStore, LiveContainer, cài IPA từ máy tính), Tài khoản (Apple ID, 2FA, team, Anisette, kiểm tra máy chủ), Cài đặt (**làm mới chính Hoshino Mobile**, pairing file, tự động làm mới, kết nối máy tính). Giao diện co giãn theo màn hình (không tràn ngang trên 375 pt), chuyển động spring + matched geometry + staggered + haptics kiểu iOS 27. Máy tính tự gửi pairing + `hoshino-bridge.json` vào Documents của app để app tự kết nối. |
+| HTTP bridge | Máy chủ HTTP nhỏ trong app (cổng 8765, token 8 ký tự, ưu tiên IP LAN 192.168.x.x thay vì Tailscale) cho Hoshino Mobile: `/api/state` (kèm `deactivated`, `hasBackup`), `/api/events` (long-poll: 2FA, max_certs, progress, log, `install_done` có `refresh`/`activate`), `/api/login`, `/api/2fa`, `/api/team`, `/api/install`, `/api/refresh(_all)` (refresh app đang tắt = bật lại), `/api/deactivate`, `/api/activate`, `/api/uninstall`, `/api/remove`, `/api/sources*`, `/api/settings`, `/api/check_anisette`, `/api/pairing*`, `/api/provision_mobile`, `/api/send_cert_livecontainer`, `/api/quick_install`, `/api/reset_anisette`. |
+| Hoshino Mobile | `mobile/HoshinoMobile.ipa` (sau khi build bằng GitHub Actions): app SwiftUI giao diện Liquid Glass cho iPhone XS / iOS 18 — 5 tab: Ứng dụng (hạn 7 ngày, làm mới, **tắt/bật lại có bản sao lưu IPA**, gỡ), Nguồn (duyệt + cài từ nguồn), Cài IPA (SideStore, LiveContainer, cài IPA từ máy tính), Tài khoản (Apple ID, 2FA, team, Anisette, kiểm tra máy chủ), Cài đặt (**làm mới chính Hoshino Mobile**, **chứng chỉ ký cho LiveContainer**, pairing file, tự động làm mới, kết nối máy tính). Giao diện co giãn theo màn hình (không tràn ngang trên 375 pt), chuyển động spring + matched geometry + staggered + haptics kiểu iOS 27. Máy tính tự gửi pairing + `hoshino-bridge.json` vào Documents của app để app tự kết nối. |
 
 ## Hoshino Mobile (IPA Liquid Glass) — build bằng GitHub Actions
 
@@ -82,6 +83,27 @@ Vì máy Windows không biên dịch được Swift/iOS, IPA được build trê
 6. Trên máy tính: **Pairing file → Gửi pairing + cấu hình cho Hoshino Mobile** (gửi `PairingFile.plist`, `ALTPairingFile.mobiledevicepairing` và `hoshino-bridge.json` vào Documents của app). Mở app trên iPhone → app tự đọc cấu hình và kết nối máy tính qua Wi-Fi (hoặc nhập tay `http://<IP>:8765` + mã 8 ký tự trong Cài đặt).
 
 Workflow thứ hai **"Build Hoshino Sideload (Windows)"** build engine Rust + UI .NET 10 và upload `dist/` (dùng khi không muốn build trên máy).
+
+### Chứng chỉ cho LiveContainer (cài IPA ngay trên iPhone)
+
+LiveContainer ở chế độ JIT-less (mặc định trên iOS 18) ký các app cài bên trong bằng chính chứng chỉ đã ký LiveContainer — cùng team với Apple ID dùng để ký Hoshino Mobile / LiveContainer.
+
+1. Trên máy tính: **Pairing file → Gửi chứng chỉ ký cho LiveContainer** (hoặc trong Hoshino Mobile: **Cài đặt → Chứng chỉ ký cho LiveContainer → Gửi chứng chỉ sang LiveContainer**).
+2. Engine dùng lại chứng chỉ + khoá riêng trong `%APPDATA%\HoshinoSideload\engine\storage` (tạo mới nếu chưa có), xuất `.p12` (mật khẩu mặc định = machine ID của chứng chỉ, tự copy vào clipboard) rồi ghi `hoshino-cert.p12` + `hoshino-cert-pass.txt` vào `Documents` của LiveContainer qua House Arrest.
+3. Trên iPhone: mở LiveContainer → **Settings → Import Certificate** → chọn `hoshino-cert.p12` → nhập mật khẩu → LiveContainer ký & cài IPA ngay trên máy (không cần Apple ID trong LiveContainer, không thêm App ID).
+4. Lưu ý: LiveContainer kiểm tra team của chứng chỉ phải trùng team đã ký chính nó (ký LiveContainer bằng cùng Apple ID trong Hoshino Sideload là khớp). App cài trong LiveContainer vẫn hết hạn theo profile 7 ngày của tài khoản miễn phí và cần LiveContainer còn hạn.
+
+### Refresh / đăng nhập ngay trên iPhone (không cần máy tính)?
+
+Hoshino Mobile hiện là companion: ký, cài, làm mới đều do engine trên PC thực hiện qua cáp USB. Muốn làm mới & đăng nhập Apple ID ngay trên iPhone cần một bộ "SideStore-on-device":
+
+1. **Tunnel cục bộ** — hồ sơ VPN WireGuard / StosVPN (hoặc StikDebug) để app nói chuyện với dịch vụ lockdown / installation_proxy của chính máy qua loopback; iOS 17.4+ bắt buộc dùng kèm RPPairing.
+2. **Pairing file** — Hoshino Sideload đã tạo và đặt sẵn (lockdown + RPPairing).
+3. **minimuxer (AGPL-3.0) + idevice/libimobiledevice** — AFC, installation_proxy, mount Developer Disk Image.
+4. **Đăng nhập Apple ID + anisette v3 + ký app ngay trên máy** — SRP/2FA, tạo chứng chỉ & profile, ký app (tương đương lõi SideStore).
+5. **Cài đè app đang chạy** qua installation_proxy cục bộ.
+
+Đây đúng là kiến trúc của **SideStore** (AGPL-3.0) và bản **LiveContainer + SideStore** (LiveContainer nhúng SideStore dưới dạng framework `SideStoreApp.framework`, dùng chung 1 App ID). Hoshino Sideload đã có sẵn các mảnh phía PC: tạo/đặt pairing file + RPPairing, xuất chứng chỉ `.p12`, bridge điều khiển. Hướng phát triển tiếp (v2): fork **LiveContainer + SideStore**, thay lớp UI bằng Hoshino Mobile và nối vào bridge này — một IPA duy nhất vừa chứa LiveContainer (cài IPA không cần Apple ID, nhiều container) vừa chứa SideStore (làm mới / đăng nhập ngay trên máy khi có VPN profile + pairing file), không tốn thêm App ID. Lưu ý giấy phép: LiveContainer, SideStore và minimuxer đều là **AGPL-3.0** nên bản tích hợp phải công khai mã nguồn theo AGPL-3.0.
 
 > Hoshino Mobile là **companion** điều khiển Hoshino Sideload trên máy tính (ký, cài, làm mới đều do engine trên PC thực hiện qua cáp USB — giống cách iLoader/AltServer hoạt động). Nó không tự ký IPA trên máy.
 >
@@ -177,7 +199,7 @@ python tests/engine_protocol_test.py dist/hoshino-engine.exe mock
 # 2) Giao thức engine — thật (10 check: usbmuxd, thiết bị, đọc IPA, anisette server thật)
 python tests/engine_protocol_test.py dist/hoshino-engine.exe real
 
-# 3) Self-test UI + chụp 26 ảnh màn hình (85 check, dùng engine --mock, dữ liệu ở thư mục tạm)
+# 3) Self-test UI + chụp 26 ảnh màn hình (87 check, dùng engine --mock, dữ liệu ở thư mục tạm)
 dist/HoshinoSideload.exe --selftest --render renders --out test-output
 
 # 4) Pairing file thật trên iPhone đang cắm (tạo lockdown + RPPairing cho iOS 17.4+)
@@ -194,7 +216,7 @@ Kết quả lần chạy cuối (bản `dist` v1.2, 19/12/2026):
 | Engine mock | **ALL PASS (37 checks)** — gồm 2 team giả, `select_team`, `pairing_status/place/generate/export`, `mobile_provision` |
 | Engine thật | **ALL PASS (10 checks)** — nhận diện iPhone thật cắm qua USB (iPhone XS, iOS 18.7.9): tên, model, iOS, UDID, serial, pin; `check_anisette` StikStore HTTP 200 (572 ms), SideStore HTTP 200 (13 s từ mạng hiện tại) |
 | Pairing probe (thật, iPhone XS iOS 18.7.9) | `pairing_status`: iOS 18.7.9, `supportsRppairing: true`; `pairing_generate`: tạo RPPairing thành công (host `hoshino-xxxxxx`), pairing file **9.874 bytes**, cache lại cho lần sau |
-| UI self-test (`dist/HoshinoSideload.exe`) | **ALL PASS (85 checks)** — 0 lỗi binding WPF, 0 exception, 0 crash log; kiểm tra cả HTTP bridge (ping, 401 khi thiếu/sai token, login qua bridge + 2FA qua long-poll, team, nguồn ứng dụng cục bộ tải & cài, pairing, mobile provision, refresh, settings, uninstall, logout, **deactivate/activate + bản sao lưu IPA + `/api/refresh_all` bỏ qua app đang tắt**); 26 ảnh PNG |
+| UI self-test (`dist/HoshinoSideload.exe`) | **ALL PASS (87 checks)** — 0 lỗi binding WPF, 0 exception, 0 crash log; kiểm tra cả HTTP bridge (ping, 401 khi thiếu/sai token, login qua bridge + 2FA qua long-poll, team, nguồn ứng dụng cục bộ tải & cài, pairing, mobile provision, refresh, settings, uninstall, logout, **deactivate/activate + bản sao lưu IPA + `/api/refresh_all` bỏ qua app đang tắt**, **gửi chứng chỉ ký cho LiveContainer qua UI + bridge**); 26 ảnh PNG |
 | Login probe | Anisette chết → lỗi `anisette` sau 1,1 s với chuỗi nguyên nhân gọn; anisette StikStore provisioning thành công, GSA trả lời lỗi xác thực sau 5,4 s (`kind: auth`) |
 
 > Lưu ý trung thực: đường **ký + cài lên iPhone** và **đăng nhập bằng Apple ID thật (có 2FA)** chưa thể chạy thử ở đây vì môi trường không có Apple ID thật và không thao tác được trên iPhone. Code iOS (`mobile/`) được biên dịch qua GitHub Actions (`build-ios.yml`), lần build `mobile-v1.1.0` đã thành công (artifact `HoshinoMobile-unsigned-ipa`); giao diện trên máy thật chưa được chụp lại từ iPhone.
@@ -211,6 +233,7 @@ Kết quả lần chạy cuối (bản `dist` v1.2, 19/12/2026):
 | Hết App ID / "Not enough available app IDs" | Xoá App ID không dùng ở mục App ID hoặc đợi hạn 7 ngày. |
 | App báo "Đã hết hạn" | Bấm **Làm mới** (cần file IPA gốc còn trên máy); nếu mất file, xoá khỏi thư viện và cài lại từ IPA. |
 | Muốn tạm gỡ app nhưng giữ để cài lại sau | Bấm **Tắt** cạnh app (hoặc trong Hoshino Mobile: ⋯ → *Tắt (giữ bản sao lưu)*) — app bị gỡ khỏi iPhone, IPA được lưu trong `backups/`; bấm **Bật lại** để ký & cài lại (không cần file IPA gốc). |
+| Muốn LiveContainer cài IPA bằng chứng chỉ của mình | Máy tính: **Pairing file → Gửi chứng chỉ ký cho LiveContainer**; iPhone: LiveContainer → **Settings → Import Certificate** → `hoshino-cert.p12`, nhập mật khẩu (đã copy sẵn). Chứng chỉ phải cùng team đã ký LiveContainer. |
 | Hoshino Mobile hết hạn / muốn tự làm mới | Trong app: **Cài đặt → Làm mới chính Hoshino Mobile → Làm mới Hoshino Mobile** (iPhone cắm vào máy tính đang chạy Hoshino Sideload). Hoặc bấm *Làm mới* cho `com.hoshino.mobile.…` trong thư viện trên máy tính. |
 | Muốn xem lỗi chi tiết | Mục **Nhật ký** (lọc "Lỗi") hoặc `%APPDATA%\HoshinoSideload\logs\app.log`. |
 | Hoshino Mobile không kết nối được máy tính | Điện thoại và PC phải cùng mạng Wi-Fi; cho phép `HoshinoSideload.exe` qua Windows Firewall (hoặc bấm "Khởi động lại" cạnh địa chỉ bridge trong Cài đặt); kiểm tra đúng IP LAN `192.168.x.x` + mã 8 ký tự; hoặc bấm **Gửi pairing + cấu hình cho Hoshino Mobile** rồi trong app bấm **Đọc cấu hình từ máy tính**. |

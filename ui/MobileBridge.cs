@@ -781,6 +781,23 @@ public partial class MainWindow
                 return ok ? (200, "{\"ok\":true}", json) : (400, BridgeJson(new Dictionary<string, object?> { ["error"] = "Không gửi được cấu hình (Hoshino Mobile chưa cài hoặc thiết bị chưa sẵn sàng)." }), json);
             }
 
+            case "/api/send_cert_livecontainer" when method == "POST":
+            {
+                var dev = await Dispatcher.InvokeAsync(() => _selectedDevice);
+                if (dev == null || !dev.Trusted) return (400, BridgeJson(new Dictionary<string, object?> { ["error"] = "Chưa có thiết bị." }), json);
+                if (_engine == null || !_engine.IsRunning) return (500, BridgeJson(new Dictionary<string, object?> { ["error"] = "Engine chưa chạy." }), json);
+                try
+                {
+                    var res = await _engine.CallAsync("livecontainer_cert", new { udid = dev.Udid }, 120000);
+                    await Dispatcher.InvokeAsync(() => AddLog("info", "bridge", "Đã gửi chứng chỉ ký vào LiveContainer."));
+                    return (200, res.GetRawText(), json);
+                }
+                catch (EngineException ex)
+                {
+                    return (500, BridgeJson(new Dictionary<string, object?> { ["error"] = ex.Message }), json);
+                }
+            }
+
             case "/api/quick_install" when method == "POST":
             {
                 var variant = BStr("variant");

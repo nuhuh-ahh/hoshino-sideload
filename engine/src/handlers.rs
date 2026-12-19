@@ -4,6 +4,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use apple_codesign_quick::ProvisioningProfile;
+use base64::Engine as _;
+use base64::prelude::*;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::lockdown::LockdownClient;
 use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
@@ -21,6 +23,7 @@ use isideload::sideload::SideloaderBuilder;
 use isideload::sideload::builder::{
     ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior,
 };
+use isideload::sideload::cert_identity::CertificateIdentity;
 use isideload::util::callbacks::{ExtensionsBehaviorCallbackBox, MaxCertsCallbackBox};
 use isideload::util::device::IdeviceInfo;
 use isideload::util::fs_storage::FsStorage;
@@ -72,6 +75,8 @@ pub async fn handle(engine: &Arc<Engine>, method: &str, params: Value) -> Result
         "pairing_place" => crate::pairing::place(engine, params).await,
         "pairing_export" => crate::pairing::export(engine, params).await,
         "mobile_provision" => crate::pairing::mobile_provision(engine, params).await,
+        "export_cert_p12" => export_cert_p12(engine, params).await,
+        "livecontainer_cert" => crate::pairing::livecontainer_cert(engine, params).await,
         other => Err(EErr::new(
             "unknown_method",
             format!("Phương thức không được hỗ trợ: {other}"),
@@ -502,6 +507,87 @@ pub fn max_certs_response(params: Value) -> Result<Value, EErr> {
         }
         None => Err(EErr::new("misc", "Không có yêu cầu thu hồi chứng chỉ nào đang chờ.")),
     }
+}
+
+/// Signing identity exported as PKCS#12 so it can be handed to LiveContainer
+/// (JIT-less mode signs guest apps with the same certificate that signed the host app).
+pub struct ExportedCert {
+    pub p12: Vec<u8>,
+    pub password: String,
+    pub team_id: String,
+    pub machine_id: String,
+    pub serial_number: String,
+}
+
+/// Reuse (or create) the developer certificate of the logged-in account and
+/// export certificate + private key as a password-protected .p12.
+/// `password` defaults to the certificate's machine id (same convention SideStore uses).
+pub async fn export_cert_p12_inner(
+    engine: &Arc<Engine>,
+    password: Option<String>,
+) -> Result<ExportedCert, EErr> {
+    let mut guard = engine.sideloader.lock().await;
+    let session = guard.as_mut().ok_or_else(not_logged_in)?;
+    let storage = make_storage(engine)?;
+    let behavior: MaxCertsBehavior<MaxCertsCallbackBox> = MaxCertsBehavior::Error;
+    let identity = CertificateIdentity::retrieve(
+        "Hoshino Sideload",
+        &session.email,
+        session.sideloader.get_dev_session(),
+        &session.team,
+        storage.as_ref(),
+        &behavior,
+    )
+    .await
+    .map_err(proto::classify)?;
+
+    let machine_id = identity.machine_id.clone();
+    let serial_number = identity.get_serial_number();
+    let password = password
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| {
+            if machine_id.is_empty() {
+                "hoshino".to_string()
+            } else {
+                machine_id.clone()
+            }
+        });
+    let p12 = identity
+        .as_p12(&password)
+        .await
+        .map_err(proto::classify)?;
+    proto::emit_log(
+        "info",
+        &format!(
+            "Đã xuất chứng chỉ ký (team {}, serial {}, {} bytes) dạng .p12",
+            session.team.team_id,
+            serial_number,
+            p12.len()
+        ),
+    );
+    Ok(ExportedCert {
+        p12,
+        password,
+        team_id: session.team.team_id.clone(),
+        machine_id,
+        serial_number,
+    })
+}
+
+async fn export_cert_p12(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr> {
+    let password = params
+        .get("password")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let exp = export_cert_p12_inner(engine, password).await?;
+    Ok(json!({
+        "p12Base64": BASE64_STANDARD.encode(&exp.p12),
+        "password": exp.password,
+        "teamId": exp.team_id,
+        "machineId": exp.machine_id,
+        "serialNumber": exp.serial_number,
+        "size": exp.p12.len(),
+    }))
 }
 
 async fn logout(engine: &Arc<Engine>) -> Result<Value, EErr> {

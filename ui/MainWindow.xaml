@@ -669,6 +669,7 @@
                                                 <Button Style="{StaticResource BtnGhost}" Click="PairingGenerate_Click" Content="Tạo pairing file" Margin="0,0,8,8" />
                                                 <Button Style="{StaticResource BtnGhost}" Click="PairingExport_Click" Content="Xuất ra file…" Margin="0,0,8,8" />
                                                 <Button Style="{StaticResource BtnGhost}" Click="ProvisionMobile_Click" Content="Gửi pairing + cấu hình cho Hoshino Mobile" Margin="0,0,8,8" />
+                                                <Button x:Name="BtnCertLiveContainer" Style="{StaticResource BtnGhost}" Click="SendCertLiveContainer_Click" Content="Gửi chứng chỉ ký cho LiveContainer" Margin="0,0,8,8" ToolTip="Xuất chứng chỉ + khoá riêng của Apple ID dưới dạng hoshino-cert.p12 và gửi vào Documents của LiveContainer để LiveContainer ký và cài app ngay trên iPhone" />
                                             </WrapPanel>
                                             <Border Background="{StaticResource InputBg}" CornerRadius="10" Padding="12,10" Margin="0,8,0,0">
                                                 <Grid>
