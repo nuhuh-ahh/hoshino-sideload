@@ -22,3 +22,6 @@ Thumbs.db
 .vs/
 .idea/
 mobile/HoshinoMobile.ipa
+
+# Built artifacts staged locally
+dist/
