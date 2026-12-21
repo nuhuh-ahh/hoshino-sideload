@@ -111,6 +111,11 @@ Cách hoạt động: `engine/src/ondevice.rs` thay usbmuxd bằng `idevice::pro
 
 > Lưu ý trung thực: phần tunnel loopback + ký/cài on-device được kiểm thử ở mức engine (mock/FFI, 14 check) và build/link thành công trên CI; chưa thể chạy thử trên iPhone thật trong môi trường này. App iOS không tự cài được VPN profile nên bước nhập cấu hình VPN một lần là bắt buộc; nếu app VPN bạn dùng không nhận `Endpoint 127.0.0.1:51820`, hãy dùng WireGuard chính thức (tạo tunnel từ file `hoshino-vpn.conf`).
 
+**v1.4.1 — cài IPA ổn định qua tunnel:** lỗi `IdeviceError(Socket(UnexpectedEof …))` khi cài là do kết nối AFC qua tunnel bị đứt giữa lúc truyền (bộ đệm UDP mặc định của iOS chỉ vài KB nên mất gói khi VPN bơm burst lớn, hoặc VPN extension bị iOS tạm dừng). Bản này:
+- `engine/src/localinstall.rs` (mới): tự truyền IPA qua AFC theo từng gói **256 KB**, mỗi thao tác có timeout, **tự kết nối lại và truyền tiếp từng tệp** khi đứt (tối đa 6 lần), thư mục staging riêng cho mỗi lần (`PublicStaging/hoshino-<ts>`) để không đụng lần cài lỗi trước, rồi thử lại `installation_proxy` tối đa 3 lần. Bước lấy thông tin thiết bị cũng thử lại 3 lần.
+- `engine/src/ondevice.rs`: bộ nhận WireGuard loopback nâng bộ đệm UDP lên 4 MB, bộ đệm gói 70 KB, **gọi `update_timers`** (keepalive/rekey), chia nhỏ gói lớn (TSO) thành IPv4 fragment, tự khởi động lại nếu luồng chết, ghi log thống kê tốc độ tunnel mỗi 30 giây (hiện ở dòng log dưới đáy app).
+- App: thẻ lỗi ở tab **Cài IPA** có nút **Thử lại** (cài lại đúng file .ipa vừa chọn, không phải chọn lại) và **Chọn file khác**; thông báo lỗi được diễn giải dễ hiểu. Nếu tunnel chết vì VPN loopback bị tắt, bật lại VPN rồi bấm **Thử lại**.
+
 ### Chứng chỉ cho LiveContainer (cài IPA ngay trên iPhone)
 
 LiveContainer ở chế độ JIT-less (mặc định trên iOS 18) ký các app cài bên trong bằng chính chứng chỉ đã ký LiveContainer — cùng team với Apple ID dùng để ký Hoshino Mobile / LiveContainer.
