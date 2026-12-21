@@ -1000,9 +1000,49 @@ async fn install_ipa(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr>
 
     let provider = provider_for(&udid).await?;
     let team = session.team.clone();
-    let info = IdeviceInfo::from_device(&provider)
-        .await
-        .map_err(proto::classify)?;
+    // The on-device tunnel may need a moment (WireGuard rekey, VPN just came
+    // back to foreground), so retry the first device round-trip a few times.
+    let mut info: Option<IdeviceInfo> = None;
+    let mut info_err = String::new();
+    for attempt in 1..=3u64 {
+        match tokio::time::timeout(Duration::from_secs(12), IdeviceInfo::from_device(&provider)).await {
+            Ok(Ok(v)) => {
+                info = Some(v);
+                break;
+            }
+            Ok(Err(e)) => {
+                info_err = proto::format_report(&e);
+                if attempt < 3 {
+                    proto::emit_log(
+                        "warn",
+                        &format!("Kết nối thiết bị thất bại (lần {attempt}): {info_err} — thử lại…"),
+                    );
+                    tokio::time::sleep(Duration::from_millis(700 * attempt)).await;
+                }
+            }
+            Err(_) => {
+                info_err = "Hết thời gian chờ thiết bị".to_string();
+                if attempt < 3 {
+                    proto::emit_log(
+                        "warn",
+                        &format!("Hết thời gian chờ thiết bị (lần {attempt}) — thử lại…"),
+                    );
+                    tokio::time::sleep(Duration::from_millis(700 * attempt)).await;
+                }
+            }
+        }
+    }
+    let info = match info {
+        Some(v) => v,
+        None => {
+            return Err(EErr::new(
+                "device_coms",
+                format!(
+                    "Không kết nối được tới iPhone qua tunnel sau 3 lần thử. Kiểm tra VPN loopback đã bật chưa. Chi tiết: {info_err}"
+                ),
+            ));
+        }
+    };
     session
         .sideloader
         .get_dev_session()
@@ -1056,14 +1096,27 @@ async fn install_ipa(engine: &Arc<Engine>, params: Value) -> Result<Value, EErr>
         ),
     );
 
-    let install_res = isideload::sideload::install::install_app(&provider, &signed_path, |pct| {
-        let phase = if pct < 70 { "upload" } else { "installing" };
-        proto::emit_progress("install", phase, (pct as f32) / 100.0);
-    })
-    .await;
+    let install_res: Result<(), EErr> = if ondevice::is_active() {
+        proto::emit_log(
+            "info",
+            "Chế độ trên iPhone: truyền IPA qua tunnel (tự kết nối lại nếu đứt)…",
+        );
+        crate::localinstall::install_on_device(&provider, &signed_path, &|pct| {
+            let phase = if pct < 70 { "upload" } else { "installing" };
+            proto::emit_progress("install", phase, (pct as f32) / 100.0);
+        })
+        .await
+    } else {
+        isideload::sideload::install::install_app(&provider, &signed_path, |pct| {
+            let phase = if pct < 70 { "upload" } else { "installing" };
+            proto::emit_progress("install", phase, (pct as f32) / 100.0);
+        })
+        .await
+        .map_err(proto::classify)
+    };
 
     let _ = std::fs::remove_dir_all(&signed_path);
-    install_res.map_err(proto::classify)?;
+    install_res?;
 
     proto::emit_progress("install", "done", 1.0);
     proto::emit_log(

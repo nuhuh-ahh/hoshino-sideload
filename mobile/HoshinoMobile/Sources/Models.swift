@@ -190,6 +190,8 @@ struct BridgeConfigFile: Codable {
 struct InstallDoneInfo {
     let ok: Bool
     let message: String
+    /// Failure of a fresh install (not a refresh/activate) that can be retried in one tap.
+    var retryable: Bool = false
 }
 
 func parseIsoDate(_ s: String?) -> Date? {

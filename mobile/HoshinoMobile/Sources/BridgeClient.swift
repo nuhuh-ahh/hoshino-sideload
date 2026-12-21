@@ -305,7 +305,8 @@ final class BridgeClient: ObservableObject {
             else { toast("Đã cài " + name + " lên iPhone.", kind: "success") }
         } else {
             let msg: String = error ?? "Cài đặt thất bại"
-            installDone = InstallDoneInfo(ok: false, message: msg)
+            let canRetry = localMode && !refresh && !activate && local.lastInstallPath != nil
+            installDone = InstallDoneInfo(ok: false, message: msg, retryable: canRetry)
             Haptics.error()
             if activate { toast("Bật lại thất bại: " + msg, kind: "error") }
             else if refresh { toast("Làm mới thất bại: " + msg, kind: "error") }
@@ -705,7 +706,22 @@ final class BridgeClient: ObservableObject {
             toast("Chọn file IPA trong tab Cài IPA (chế độ trên iPhone).", kind: "info")
             return
         }
+        installDone = nil
         await local.importAndInstall(from: url)
+    }
+
+    /// On-device: retry installing the last picked .ipa without picking it again.
+    func retryLocalInstall() {
+        guard localMode, !local.installing else { return }
+        installDone = nil
+        installProgress = 0
+        installPhase = "prepare"
+        local.retryLastInstall()
+        publishLocalState()
+    }
+
+    var canRetryLocalInstall: Bool {
+        localMode && local.lastInstallPath != nil && state?.installing != true && (installDone?.retryable ?? false)
     }
 
     func applySettings(_ body: [String: Any]) async {

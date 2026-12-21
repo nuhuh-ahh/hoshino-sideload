@@ -5,6 +5,7 @@
 pub mod ffi;
 pub mod handlers;
 pub mod ipa;
+pub mod localinstall;
 pub mod logging;
 pub mod mock;
 pub mod ondevice;

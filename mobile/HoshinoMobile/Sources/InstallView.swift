@@ -67,15 +67,27 @@ struct InstallView: View {
 
     private func doneCard(_ done: InstallDoneInfo) -> some View {
         GlassCard(padding: 14, radius: 22, tint: done.ok ? Palette.mint : Palette.red) {
-            HStack(spacing: 10) {
-                Image(systemName: done.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundColor(done.ok ? Palette.mint : Palette.red)
-                    .symbolBounce(done.ok)
-                Text(done.message)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Palette.text)
-                    .lineLimit(3)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: done.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundColor(done.ok ? Palette.mint : Palette.red)
+                        .symbolBounce(done.ok)
+                    Text(done.message)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                if !done.ok && client.canRetryLocalInstall {
+                    HStack(spacing: 8) {
+                        PillButton(title: "Thử lại", icon: "arrow.clockwise", tint: Palette.accent, compact: true,
+                                   action: { client.retryLocalInstall() })
+                        PillButton(title: "Chọn file khác", icon: "doc.badge.plus", compact: true,
+                                   action: { showPicker = true })
+                        Spacer(minLength: 0)
+                    }
+                }
             }
         }
         .transition(.opacity.combined(with: .move(edge: .top)))

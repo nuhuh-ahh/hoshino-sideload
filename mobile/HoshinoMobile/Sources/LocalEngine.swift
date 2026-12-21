@@ -81,6 +81,8 @@ final class LocalEngine {
     var installing = false
     var refreshingAll = false
     var loggingIn = false
+    /// Last .ipa the user picked, so a failed install can be retried in one tap.
+    private(set) var lastInstallPath: String?
 
     var onChange: (@MainActor () -> Void)?
     var onProgress: (@MainActor (Double, String) -> Void)?
@@ -134,6 +136,19 @@ final class LocalEngine {
     private func firstLine(_ s: String) -> String {
         let line = s.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).first.map(String.init) ?? s
         return String(line.prefix(220))
+    }
+
+    /// Turns raw Rust/idevice errors into something readable for the install card.
+    private func friendlyInstallError(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        if lower.contains("unexpectedeof") || lower.contains("close_notify") || lower.contains("broken pipe")
+            || lower.contains("connection reset") || lower.contains("socket") {
+            return "Kết nối tới iPhone qua tunnel bị ngắt giữa chừng. Kiểm tra VPN loopback còn bật không rồi bấm Thử lại. (\(raw))"
+        }
+        if lower.contains("timed out") || lower.contains("timeout") || lower.contains("hết thời gian") {
+            return "Kết nối tới iPhone quá chậm hoặc VPN loopback đang tắt. (\(raw))"
+        }
+        return raw
     }
 
     // MARK: - Persistence
@@ -560,7 +575,21 @@ final class LocalEngine {
             onToast?("Không đọc được file IPA: \(firstLine(error.localizedDescription))", "error")
             return
         }
+        lastInstallPath = dest.path
         _ = await runInstall(path: dest.path, target: nil, wasDeactivated: false)
+    }
+
+    /// Re-runs the install of the last picked .ipa (after a dropped tunnel etc.).
+    func retryLastInstall() {
+        guard !installing else {
+            onToast?("Đang có tác vụ cài đặt khác chạy, vui lòng đợi.", "warn")
+            return
+        }
+        guard let path = lastInstallPath, FileManager.default.fileExists(atPath: path) else {
+            onToast?("Không tìm thấy file IPA để thử lại. Hãy chọn lại file .ipa.", "warn")
+            return
+        }
+        Task { _ = await runInstall(path: path, target: nil, wasDeactivated: false) }
     }
 
     func startInstall(path: String) {
@@ -572,6 +601,7 @@ final class LocalEngine {
             onToast?("Không tìm thấy file IPA.", "error")
             return
         }
+        lastInstallPath = path
         Task { _ = await runInstall(path: path, target: nil, wasDeactivated: false) }
     }
 
@@ -706,7 +736,7 @@ final class LocalEngine {
             currentBundleId = nil
             save()
             onChange?()
-            let msg = firstLine(error.localizedDescription)
+            let msg = friendlyInstallError(firstLine(error.localizedDescription))
             onInstallDone?(false, target?.name ?? "Ứng dụng", msg, target != nil, wasDeactivated)
             return false
         }
