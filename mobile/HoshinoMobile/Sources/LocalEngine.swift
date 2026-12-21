@@ -657,6 +657,12 @@ final class LocalEngine {
             apps[idx].busyText = wasDeactivated ? "Đang bật lại ứng dụng…" : "Đang chuẩn bị…"
         }
         onChange?()
+        // Ask iOS for extra background time so a quick app switch does not
+        // freeze the tunnel mid-upload.
+        let bgTask = UIApplication.shared.beginBackgroundTask(withName: "HoshinoInstall") {}
+        defer {
+            if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
+        }
         do {
             let res = try await LocalCore.shared.call("install_ipa", ["udid": udid, "path": path, "increasedMemoryLimit": true])
             let bundleId = (res["bundleId"] as? String) ?? ""

@@ -116,6 +116,13 @@ Cách hoạt động: `engine/src/ondevice.rs` thay usbmuxd bằng `idevice::pro
 - `engine/src/ondevice.rs`: bộ nhận WireGuard loopback nâng bộ đệm UDP lên 4 MB, bộ đệm gói 70 KB, **gọi `update_timers`** (keepalive/rekey), chia nhỏ gói lớn (TSO) thành IPv4 fragment, tự khởi động lại nếu luồng chết, ghi log thống kê tốc độ tunnel mỗi 30 giây (hiện ở dòng log dưới đáy app).
 - App: thẻ lỗi ở tab **Cài IPA** có nút **Thử lại** (cài lại đúng file .ipa vừa chọn, không phải chọn lại) và **Chọn file khác**; thông báo lỗi được diễn giải dễ hiểu. Nếu tunnel chết vì VPN loopback bị tắt, bật lại VPN rồi bấm **Thử lại**.
 
+**v1.4.2 — truyền IPA không mất tiến độ:** v1.4.1 chỉ truyền tiếp theo *từng tệp*, nên nếu kết nối đứt giữa một tệp lớn (binary chính của app có thể vài chục MB) thì lần sau tệp đó phải truyền lại từ đầu — đứt hoài thì không bao giờ xong. Bản này:
+- **Truyền tiếp theo từng byte:** sau mỗi lần đứt, app hỏi thẳng iPhone (`stFileInfo`) xem tệp đang dở đã có bao nhiêu byte, mở lại tệp ở chế độ đọc-ghi (`AfcFopenMode::Rw`), tua tới đúng vị trí đó rồi ghi tiếp. Gói AFC nhỏ lại còn **128 KB**, mỗi thao tác có timeout riêng.
+- **Thử lại bền bỉ:** tối đa 40 lần kết nối lại, chờ tăng dần 0,3 → 2,5 giây; chỉ dừng khi 6 lần liên tiếp không thêm được byte nào (VPN thực sự tắt), nên kể cả tunnel đứt liên tục mỗi 1–2 MB thì tệp lớn vẫn về đích.
+- **Kiểm tra trước khi cài:** sau khi truyền, so kích thước từng tệp trên iPhone với bản gốc — tệp nào thiếu thì truyền bù đúng phần thiếu; kiểm tra dung lượng trống trước khi bắt đầu (báo rõ nếu không đủ chỗ), dọn thư mục staging cũ (`PublicStaging/hoshino-*`) còn sót lại; lỗi hết dung lượng / bị từ chối quyền ghi được báo ngay thay vì thử lại vô ích.
+- **Nhìn thấy tiến độ thật:** dòng log dưới thanh tiến trình hiện `Đang truyền IPA: 12,3/98,4 MB (12%) · 1,8 MB/s`, mỗi lần đứt ghi rõ đang ở MB nào, lúc cài ghi % của `installation_proxy`, và tổng kết tốc độ sau khi truyền xong.
+- App xin iOS thêm thời gian chạy nền trong lúc cài (`beginBackgroundTask`), nên lỡ tay chuyển sang app khác một chút cũng không làm đứt tunnel.
+
 ### Chứng chỉ cho LiveContainer (cài IPA ngay trên iPhone)
 
 LiveContainer ở chế độ JIT-less (mặc định trên iOS 18) ký các app cài bên trong bằng chính chứng chỉ đã ký LiveContainer — cùng team với Apple ID dùng để ký Hoshino Mobile / LiveContainer.

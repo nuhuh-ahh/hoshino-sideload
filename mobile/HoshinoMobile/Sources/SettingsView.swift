@@ -455,7 +455,7 @@ struct SettingsView: View {
     private var aboutCard: some View {
         GlassCard(padding: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Label("Hoshino Mobile 1.4.1", systemImage: "sparkles")
+                Label("Hoshino Mobile 1.4.2", systemImage: "sparkles")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(Palette.text)
                 Text("Giao diện Liquid Glass cho iPhone XS (iOS 18). Chế độ trên iPhone nhúng sẵn lõi ký Rust (isideload + idevice): đăng nhập Apple ID & 2FA, Anisette, tạo App ID / chứng chỉ / profile, ký & cài IPA, làm mới, tắt/bật lại có bản sao lưu, nguồn AltStore/SideStore — tất cả ngay trên iPhone, không cần LiveContainer, SideStore hay máy tính. Vẫn có thể kết nối Hoshino Sideload trên máy tính khi cần.")
